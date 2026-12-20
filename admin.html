@@ -455,7 +455,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js"></script>
+  <script src="app-core.js?v=20261220b"></script>
   <script>
   (function () {
     'use strict';
@@ -921,14 +921,92 @@
 
     /* ────────────────────────── 취소기록 ────────────────────────── */
     function cancelCard(c) {
+      var slots = num(c.slots) > 0 ? num(c.slots) : 1;
       return '<div class="card">'
         + '<div class="card-top"><strong>' + esc(c.dateLabel) + ' (' + esc(c.dow) + ')</strong>'
         + '<span class="tag dark">' + esc(c.proName) + '</span>'
-        + (c.sameDay ? '<span class="tag today">당일 · 1회 차감</span>' : '') + '</div>'
+        + (c.sameDay ? '<span class="tag today">당일 · ' + slots + '회 차감</span>' : '') + '</div>'
         + '<div class="card-line"><b>' + esc(c.name) + '</b> · 뒷4자리 ' + esc(c.last4 || '----')
         + ' · ' + esc(c.time) + '</div>'
         + '<div class="card-line" style="color:var(--muted);font-size:11px">취소 ' + esc(c.cancelledAt || '-') + '</div>'
+        + '<div class="card-actions"><button type="button" class="link-danger" data-delcancel="' + esc(String(c.row)) + '">삭제</button></div>'
         + '</div>';
+    }
+
+    /* 취소기록 삭제 — 관리자 비밀번호(4자리)를 먼저 받아 서버에서 확인합니다.
+       당일취소를 삭제하면 회원관리의 자동 차감도 함께 복구됩니다. */
+    function openDeleteCancelPin(c) {
+      if (!c || c.row === undefined || c.row === null) return;
+      var when = c.sameDay
+        ? '당일취소 차감도 함께 취소(복구)됩니다.'
+        : '삭제하면 이 취소 기록이 사라집니다.';
+      $('confirmCard').innerHTML = ''
+        + '<h3 style="margin:0 0 8px;font-size:16.5px;font-weight:800">취소 기록을 삭제할까요?</h3>'
+        + '<div style="font-size:13px;color:#49584F;line-height:1.6">'
+        + '<b>' + esc(c.dateLabel) + ' (' + esc(c.dow) + ') ' + esc(c.time) + '</b><br>'
+        + esc(c.name) + ' · 뒷4자리 ' + esc(c.last4 || '----') + ' · ' + esc(c.proName) + ' 프로'
+        + '</div>'
+        + '<p class="hint" style="margin:9px 0 0;color:#7A5A16;font-weight:700">' + esc(when) + '</p>'
+        + '<div class="field" style="margin-top:12px"><label for="cfPin">관리자 비밀번호 (4자리)</label>'
+        + '<input id="cfPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="••••"></div>'
+        + '<div id="cfPinErr" class="hint" style="margin:2px 0 0;color:#B3261E;font-weight:800;min-height:15px"></div>'
+        + '<div class="confirm-actions">'
+        + '<button type="button" class="btn-ghost" id="cfNo">그만두기</button>'
+        + '<button type="button" class="btn-primary" id="cfYes" style="background:#B3261E">삭제</button>'
+        + '</div>';
+      $('confirmBox').classList.add('is-on');
+      $('cfNo').addEventListener('click', closeConfirm);
+      $('cfYes').addEventListener('click', function () { submitDeleteCancel(c); });
+      var pinEl = $('cfPin');
+      if (pinEl) {
+        pinEl.addEventListener('keydown', function (e) { if (e && e.key === 'Enter') submitDeleteCancel(c); });
+        setTimeout(function () { try { pinEl.focus(); } catch (e) {} }, 60);
+      }
+    }
+
+    function submitDeleteCancel(c) {
+      var pinEl = $('cfPin');
+      var errEl = $('cfPinErr');
+      var pin = String((pinEl && pinEl.value) || '').replace(/[^0-9]/g, '');
+      if (pin.length !== 4) {
+        if (errEl) errEl.textContent = '관리자 비밀번호 4자리를 입력해 주세요.';
+        if (pinEl) { try { pinEl.focus(); } catch (e) {} }
+        return;
+      }
+      var btn = $('cfYes');
+      if (btn) { btn.disabled = true; btn.textContent = '삭제 중…'; }
+      callServer('adminDeleteCancellation', [pin, num(c.row)], function (res) {
+        if (btn) { btn.disabled = false; btn.textContent = '삭제'; }
+        if (!res || !res.ok) {
+          if (res && res.code === 'NOT_FOUND') {
+            toast(res.message || '이미 삭제되었거나 없는 취소 기록입니다.');
+            closeConfirm();
+            loadData(state.data ? state.data.week.start : '');
+            return;
+          }
+          var msg = (res && res.code === 'UNAUTHORIZED')
+            ? '비밀번호가 올바르지 않습니다.'
+            : ((res && res.message) || '삭제하지 못했습니다.');
+          if (errEl) errEl.textContent = msg;
+          toast(msg);
+          if (pinEl) { pinEl.value = ''; try { pinEl.focus(); } catch (e) {} }
+          return;
+        }
+        closeConfirm();
+        toast(res.message || '취소 기록을 삭제했습니다.');
+        loadData(state.data ? state.data.week.start : '');
+      }, function (err) {
+        if (btn) { btn.disabled = false; btn.textContent = '삭제'; }
+        toast('통신 오류: ' + ((err && err.message) || err));
+      });
+    }
+
+    function openDeleteCancelById(rowId) {
+      var all = (state.data && state.data.cancels) || [];
+      for (var i = 0; i < all.length; i++) {
+        if (String(all[i].row) === String(rowId)) { openDeleteCancelPin(all[i]); return; }
+      }
+      toast('취소 기록을 찾지 못했습니다. 새로고침 후 다시 시도해 주세요.');
     }
 
     function cancelProName(id) {
@@ -1809,6 +1887,11 @@
         if (btn) removeBlock(btn.getAttribute('data-unblock'), btn.getAttribute('data-date'));
       });
 
+      $('cancelList').addEventListener('click', function (e) {
+        var btn = closest(e.target, '[data-delcancel]');
+        if (btn) openDeleteCancelById(btn.getAttribute('data-delcancel'));
+      });
+
       $('sheetLink').addEventListener('click', function (e) {
         if (!state.sheetUrl) e.preventDefault();
       });
@@ -1877,6 +1960,9 @@
           setBlockMode: setBlockMode,
           askCancel: askCancel,
           cancelNow: cancelNow,
+          openDeleteCancelPin: openDeleteCancelPin,
+          submitDeleteCancel: submitDeleteCancel,
+          openDeleteCancelById: openDeleteCancelById,
           removeBlock: removeBlock,
           addBlockFromForm: addBlockFromForm,
           exportBackup: exportBackup,
