@@ -1,0 +1,40 @@
+# ⛳ 골프 레슨 예약 — Supabase 버전
+
+구글 시트 + Apps Script로 만들었던 **레슨 예약 앱(최서인·이원 프로)** 을 Supabase(무료 DB)로 옮긴 버전입니다.
+화면·규칙·관리자 기능은 기존 앱(`../lesson-booking/`)과 100% 같게 유지했습니다.
+
+## 파일
+
+| 파일 | 설명 |
+|---|---|
+| `index.html` | 회원용 예약 화면 (모바일 최적화) |
+| `admin.html` | 관리자 화면 — 같은 주소에 `?mode=admin`, PIN `1004` |
+| `app-core.js` | 공용 코어 — 시간표·예약 규칙 계산(기존 `Code.gs` 이식) + Supabase RPC 연결 |
+| `supabase/schema.sql` | 테이블 5개 · RPC 9개 · 권한 설정 (SQL Editor에 한 번에 붙여넣기) |
+
+## 구조
+
+- **테이블** (모두 RLS 켜고 정책 없음 → 앱에서 직접 읽기/쓰기 불가, RPC로만 접근)
+  - `bookings` — 예약내역 (1칸=1줄, `(pro_id, date, time)` 유니크)
+  - `cancellations` — 취소기록 (`same_day` = 당일취소)
+  - `blocked_slots` — 예약불가 / 일·월 임시 오픈 (`pro_id` null = 전체)
+  - `holidays` — 음력·대체·임시 공휴일 (양력 8개는 함수에 내장)
+  - `admin_config` — 관리자 PIN (비공개, `admin_check_pin`으로만 확인)
+- **RPC** (security definer, anon 실행 허용은 아래 9개만)
+  - 회원: `member_week`, `book_lesson`, `cancel_lesson`, `get_my_bookings`
+  - 관리자(PIN 확인): `admin_get_data`, `admin_book_lesson`, `admin_cancel_lesson`, `admin_add_block`, `admin_remove_block`
+- **접속 정보**: `app-core.js` 맨 위 `SUPABASE_URL` · `SUPABASE_ANON_KEY` (공개용 anon 키 — 비밀 아님)
+  - `service_role` 키는 어디에도 넣지 않습니다.
+
+## 규칙 (기존과 동일)
+
+- 최서인(오전)·이원(오후) 시간표 20분 단위, 토·공휴일은 토요일 시간표, 일·월 정기휴무(관리자 임시 오픈 가능)
+- 하루 1회, 붙여서 최대 2타임(40분), 떨어뜨린 2회 불가, 휴게 경계 넘는 2타임 불가
+- 당일 취소 1회 차감(취소기록 `당일`), 사전 취소는 횟수 집계 제외
+- 관리자 `∑ 레슨횟수` = 레슨 + 당일취소(20분 1회), 프로 탭 필터
+
+## 코드 고치기
+
+1. `app-core.js`의 시간표(`PRO_SCHEDULES`)·공휴일(`HOLIDAYS`)을 고치고,
+2. 관리자 PIN은 SQL Editor에서 `update public.admin_config set value='XXXX' where key='admin_pin';`
+3. 정적 호스팅(또는 Supabase Storage)에 세 파일을 다시 올립니다.

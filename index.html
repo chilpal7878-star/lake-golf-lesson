@@ -1,0 +1,1038 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <script>
+    /* ?mode=admin 으로 열면 관리자 화면(admin.html)으로 보냅니다. */
+    if (/[?&]mode=admin(?:[=&]|$)/.test(location.search)) location.replace('admin.html' + location.search);
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#1E6B46">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="레슨 예약">
+  <title>골프 레슨 예약</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+  <style>
+    :root{
+      --bg:#F2F4F1; --card:#FFFFFF; --ink:#15241B; --ink-2:#4A5A50; --muted:#8A958D;
+      --line:#E5EAE4; --green:#1E6B46; --green-2:#2C8659;
+      --green-soft:#E8F3EC; --green-line:#CFE5D8;
+      --gold:#7A5A16; --gold-soft:#FBF3DF; --gold-line:#EFDFB5;
+      --danger:#B3261E; --danger-soft:#FCEDEB;
+      --hour:#DC2626;            /* 정시(:00) 강조 — 다크 모드 배경에서는 #F87171 권장 */
+      --radius:18px;
+      --shadow:0 1px 2px rgba(21,36,27,.05), 0 8px 24px rgba(21,36,27,.06);
+    }
+    *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+    html,body{margin:0;padding:0;}
+    body{
+      background:var(--bg); color:var(--ink);
+      font-family:'Pretendard','Pretendard Variable',-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic',system-ui,sans-serif;
+      font-size:15px; line-height:1.45; -webkit-font-smoothing:antialiased;
+      padding-bottom:calc(34px + env(safe-area-inset-bottom));
+    }
+    button{font-family:inherit;cursor:pointer;}
+    #app{max-width:520px;margin:0 auto;padding:0 16px;}
+
+    /* ── 상단 ── */
+    .topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;
+      padding:calc(12px + env(safe-area-inset-top)) 0 10px;
+      background:linear-gradient(#F2F4F1 72%,rgba(242,244,241,0));}
+    .brand{display:flex;align-items:center;gap:10px;min-width:0;}
+    .brand-mark{width:36px;height:36px;border-radius:12px;background:var(--green);color:#fff;display:grid;place-items:center;
+      font-size:17px;box-shadow:0 4px 12px rgba(30,107,70,.24);flex:none;}
+    .brand h1{margin:0;font-size:17px;letter-spacing:-.02em;font-weight:800;}
+    .brand p{margin:1px 0 0;font-size:11.5px;color:var(--muted);font-weight:600;}
+    .ghost-btn{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:8px 13px;
+      font-size:13px;font-weight:700;box-shadow:var(--shadow);white-space:nowrap;flex:none;}
+
+    /* ── 당일취소 안내 ── */
+    .notice{display:flex;align-items:center;gap:8px;background:var(--gold-soft);border:1px solid var(--gold-line);
+      color:var(--gold);border-radius:12px;padding:9px 12px;font-size:12.5px;font-weight:700;margin:2px 0 12px;}
+    .notice .dot{width:6px;height:6px;border-radius:50%;background:#C79A2E;flex:none;}
+
+    /* ── 프로 탭 ── */
+    .pro-tabs{display:flex;gap:8px;margin-bottom:10px;}
+    .pro-tab{flex:1;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:16px;padding:11px 12px;
+      display:flex;flex-direction:column;gap:1px;box-shadow:var(--shadow);transition:background .15s,color .15s,border-color .15s;min-width:0;}
+    .pro-tab .pro-period{font-size:11px;font-weight:800;color:var(--green-2);letter-spacing:.02em;}
+    .pro-tab .pro-name{font-size:15px;font-weight:800;letter-spacing:-.02em;}
+    .pro-tab .pro-meta{font-size:11px;color:var(--muted);font-weight:600;}
+    .pro-tab.is-on{background:var(--green);border-color:var(--green);color:#fff;box-shadow:0 8px 20px rgba(30,107,70,.26);}
+    .pro-tab.is-on .pro-period,.pro-tab.is-on .pro-meta{color:rgba(255,255,255,.8);}
+
+    /* ── 주 이동 ── */
+    .week-card{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);
+      border-radius:14px;padding:7px;margin-bottom:10px;box-shadow:var(--shadow);}
+    .wk-arrow{width:36px;height:38px;border-radius:10px;border:1px solid var(--line);background:#fff;color:var(--ink);
+      font-size:19px;line-height:1;font-weight:800;padding:0;}
+    .wk-arrow:disabled{opacity:.28;}
+    .wk-center{flex:1;text-align:center;min-width:0;}
+    .wk-center strong{display:block;font-size:14.5px;font-weight:800;letter-spacing:-.02em;}
+    .wk-center span{font-size:10.5px;color:var(--muted);font-weight:600;}
+
+    /* ── 요일 탭 (화~일·월 7일) ── */
+    .day-tabs{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-bottom:10px;}
+    .day-tab{border:1px solid var(--line);background:var(--card);border-radius:13px;padding:7px 2px 6px;
+      display:flex;flex-direction:column;align-items:center;gap:1px;box-shadow:var(--shadow);min-width:0;color:var(--ink);}
+    .day-dow{font-size:11px;color:var(--muted);font-weight:700;}
+    .day-date{font-size:13.5px;font-weight:800;letter-spacing:-.02em;}
+    .day-badge{font-size:9.5px;font-weight:800;color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    .day-tab.is-on{background:var(--green);border-color:var(--green);color:#fff;box-shadow:0 8px 20px rgba(30,107,70,.26);}
+    .day-tab.is-on .day-dow{color:rgba(255,255,255,.82);}
+    .day-tab.is-on .day-badge{color:rgba(255,255,255,.82);}
+    .day-tab.is-past{opacity:.45;}
+    .day-tab.is-holiday .day-badge{color:#C04A2A;}
+    /* 토요일 = 파랑, 일요일·공휴일 = 빨강 (공휴일이 토요일과 겹치면 빨강) */
+    .day-tab.is-blue .day-dow,.day-tab.is-blue .day-date{color:#2563EB;}
+    .day-tab.is-red .day-dow,.day-tab.is-red .day-date{color:#DC2626;}
+    /* 선택된 탭(초록 배경)에서는 흰색으로 또렷하게 */
+    .day-tab.is-on .day-dow{color:rgba(255,255,255,.82);}
+    .day-tab.is-on .day-date{color:#fff;}
+    .day-tab.is-closed .day-badge{color:#8A958C;}
+    .day-tab.is-closed:not(.is-on){background:#F7F8F7;}
+
+    /* ── 정기휴무(일·월) 안내 ── */
+    .day-note{margin:0 0 8px;padding:9px 12px;border:1px solid var(--line);border-radius:12px;
+      background:#F7F8F7;color:#5C6B60;font-size:11.5px;font-weight:600;line-height:1.5;}
+
+    /* ── 1타임 / 2타임 ── */
+    .seg{display:flex;gap:6px;background:#E8ECE7;border-radius:13px;padding:4px;margin-bottom:12px;}
+    .seg-btn{flex:1;border:0;background:transparent;border-radius:10px;padding:8px 4px;font-size:13px;font-weight:800;
+      color:var(--ink-2);display:flex;align-items:center;justify-content:center;gap:5px;}
+    .seg-btn span{font-size:11px;font-weight:700;color:var(--muted);}
+    .seg-btn.is-on{background:#fff;color:var(--green);box-shadow:0 1px 3px rgba(0,0,0,.09);}
+    .seg-btn.is-on span{color:var(--green-2);}
+
+    /* ── 시간표 ── */
+    .grid{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;}
+    .block-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px 8px;
+      background:#FAFBF9;border-bottom:1px solid var(--line);}
+    .block-head span{font-size:11.5px;font-weight:800;color:var(--green);letter-spacing:.06em;}
+    .block-head em{font-style:normal;font-size:11px;color:var(--muted);font-weight:700;}
+    .slot{display:flex;align-items:center;gap:10px;width:100%;border:0;border-bottom:1px solid var(--line);
+      background:#fff;padding:0 14px;min-height:52px;text-align:left;font-size:15px;color:inherit;}
+    .slot:last-child{border-bottom:0;}
+    .slot-time{width:52px;flex:none;font-size:14px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ink);}
+    .slot-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;}
+    .slot-name{font-size:13px;color:var(--ink-2);font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    .slot-sub{font-size:11.5px;color:var(--muted);font-weight:600;}
+    .slot-action{font-size:12px;font-weight:800;color:var(--green);border:1px solid var(--green-line);
+      background:var(--green-soft);border-radius:9px;padding:5px 11px;flex:none;}
+    .s-open:active{background:#F6FAF7;}
+    .s-booked{background:#F4F8F5;}
+    .s-booked .slot-time{color:var(--muted);}
+    .s-booked .slot-name{color:var(--green);}
+    .s-blocked{background:#F1F3F1;}
+    .s-blocked .slot-time{color:#B7C0B9;}
+    .s-blocked .slot-name{color:#8A958C;}
+    .s-blocked .slot-action{display:none;}
+    .s-past,.s-past .slot-time,.s-past .slot-sub{color:#B7C0B9;}
+    .s-past{background:#FAFAF9;}
+    /* 정시(:00) 시각은 붉은색으로 강조 (상태와 무관하게 유지) */
+    .slot .slot-time.is-hour,
+    .s-booked .slot-time.is-hour,
+    .s-past .slot-time.is-hour,
+    .slot.is-pick .slot-time.is-hour{color:var(--hour);}
+    .slot.is-pick{background:var(--green-soft);box-shadow:inset 3px 0 0 var(--green);}
+    .slot.is-pick .slot-action{background:var(--green);color:#fff;border-color:var(--green);}
+    .slot.is-no2 .slot-action{color:var(--muted);border-color:var(--line);background:#F3F5F3;}
+    .slot:disabled{cursor:default;}
+    .rest{display:flex;align-items:center;gap:10px;padding:9px 14px;background:#FAFBFA;border-bottom:1px solid var(--line);}
+    .rest-line{flex:1;height:1px;background:repeating-linear-gradient(90deg,#CBD5CD 0 4px,transparent 4px 8px);}
+    .rest-text{font-size:10.5px;color:var(--muted);font-weight:800;white-space:nowrap;letter-spacing:.01em;}
+    .empty{padding:36px 18px;text-align:center;color:var(--muted);font-size:12.5px;line-height:1.6;}
+    .empty b{display:block;font-size:15px;color:var(--ink);margin-bottom:5px;}
+    .loading{padding:40px 18px;text-align:center;color:var(--muted);font-size:12.5px;}
+    .spinner{width:22px;height:22px;border:2.5px solid #DCE5DE;border-top-color:var(--green);border-radius:50%;
+      animation:spin .8s linear infinite;margin:0 auto 10px;}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    .footnote{margin:14px 3px 0;font-size:11.5px;color:var(--muted);line-height:1.65;}
+
+    /* ── 바텀시트 ── */
+    .backdrop{position:fixed;inset:0;background:rgba(15,25,19,.42);opacity:0;pointer-events:none;
+      transition:opacity .2s;z-index:40;}
+    .backdrop.is-on{opacity:1;pointer-events:auto;}
+    .sheet{position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--card);
+      border-radius:22px 22px 0 0;box-shadow:0 -10px 44px rgba(15,25,19,.2);
+      max-height:92vh;overflow-y:auto;-webkit-overflow-scrolling:touch;
+      transform:translateY(103%);transition:transform .26s cubic-bezier(.22,.82,.3,1);
+      padding:8px 18px calc(22px + env(safe-area-inset-bottom));}
+    .sheet.is-on{transform:translateY(0);}
+    @media (min-width:560px){
+      .sheet{max-width:520px;left:50%;right:auto;width:520px;margin-left:-260px;transform:translateY(103%);}
+      .sheet.is-on{transform:translateY(0);}
+    }
+    .sheet-grip{width:38px;height:4px;border-radius:2px;background:#DDE3DD;margin:2px auto 14px;}
+    .sheet-kicker{margin:0;font-size:11.5px;font-weight:800;color:var(--green-2);letter-spacing:.04em;}
+    .sheet-title{margin:2px 0 14px;font-size:19px;letter-spacing:-.025em;font-weight:800;}
+    .summary{border:1px solid var(--line);border-radius:14px;padding:2px 14px;background:#FAFBF9;margin-bottom:14px;}
+    .summary-row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px dashed var(--line);font-size:13px;}
+    .summary-row:last-child{border-bottom:0;}
+    .summary-row > span{color:var(--muted);flex:none;}
+    .summary-row > strong{font-weight:800;text-align:right;}
+    .field{margin-bottom:12px;}
+    .field label{display:block;font-size:12.5px;font-weight:800;margin-bottom:6px;color:var(--ink-2);}
+    .field input{width:100%;height:50px;border:1px solid var(--line);border-radius:13px;padding:0 14px;
+      font-size:16px;font-family:inherit;background:#fff;color:var(--ink);}
+    .field input::placeholder{color:#B3BCB5;}
+    .field input:focus{outline:none;border-color:var(--green);box-shadow:0 0 0 3px rgba(30,107,70,.13);}
+    .field .err{display:none;font-size:11.5px;color:var(--danger);margin:5px 0 0;font-weight:700;}
+    .field.is-error input{border-color:var(--danger);background:#FFF9F8;}
+    .field.is-error .err{display:block;}
+    .hint{font-size:11.5px;color:var(--muted);margin:-2px 0 12px;line-height:1.6;}
+    .warn{display:flex;gap:8px;align-items:flex-start;background:var(--gold-soft);border:1px solid var(--gold-line);
+      color:var(--gold);border-radius:12px;padding:10px 12px;font-size:12px;font-weight:700;margin:0 0 14px;line-height:1.5;}
+    .warn b{font-weight:900;}
+    .btn-primary{width:100%;height:52px;border:0;border-radius:15px;background:var(--green);color:#fff;
+      font-size:16px;font-weight:800;box-shadow:0 8px 20px rgba(30,107,70,.24);}
+    .btn-primary:disabled{opacity:.6;box-shadow:none;}
+    .btn-ghost{width:100%;height:46px;border:1px solid var(--line);background:#fff;border-radius:13px;
+      font-size:14px;font-weight:800;color:var(--ink-2);margin-top:8px;}
+    .done{text-align:center;padding:6px 0 2px;}
+    .done-mark{width:62px;height:62px;border-radius:50%;background:var(--green-soft);color:var(--green);
+      display:grid;place-items:center;font-size:30px;margin:4px auto 12px;font-weight:800;}
+
+    /* ── 내 예약 ── */
+    .my-item{border:1px solid var(--line);border-radius:14px;padding:12px 13px;margin-bottom:8px;background:#fff;}
+    .my-top{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap;}
+    .tag{font-size:10.5px;font-weight:800;padding:3px 8px;border-radius:999px;background:var(--green-soft);
+      color:var(--green-2);border:1px solid var(--green-line);}
+    .tag.today{background:var(--danger-soft);color:var(--danger);border-color:#F2CDCA;}
+    .my-when{font-size:14.5px;font-weight:800;letter-spacing:-.02em;}
+    .my-time{font-size:12.5px;color:var(--ink-2);margin-top:3px;font-weight:600;}
+    .my-actions{display:flex;justify-content:flex-end;margin-top:10px;}
+    .link-danger{border:1px solid #F0C9C5;background:#FFF6F5;color:var(--danger);border-radius:10px;
+      padding:7px 12px;font-size:12.5px;font-weight:800;}
+
+    /* ── 확인 팝업 ── */
+    .confirm{position:fixed;inset:0;z-index:70;display:none;align-items:center;justify-content:center;
+      padding:24px;background:rgba(15,25,19,.45);}
+    .confirm.is-on{display:flex;}
+    .confirm-card{background:#fff;border-radius:18px;padding:20px;width:100%;max-width:350px;
+      box-shadow:0 22px 54px rgba(0,0,0,.22);}
+    .confirm-actions{display:flex;gap:8px;margin-top:18px;}
+    .confirm-actions .btn-ghost{margin:0;flex:1;}
+    .confirm-actions .btn-primary{flex:1.2;}
+
+    /* ── 토스트 ── */
+    .toast{position:fixed;left:50%;bottom:calc(26px + env(safe-area-inset-bottom));transform:translate(-50%,16px);
+      background:#16261D;color:#fff;font-size:13px;font-weight:700;line-height:1.5;padding:12px 16px;border-radius:13px;
+      max-width:min(88vw,430px);z-index:90;opacity:0;pointer-events:none;transition:.22s;text-align:center;
+      white-space:pre-line;box-shadow:0 12px 30px rgba(0,0,0,.25);}
+    .toast.is-on{opacity:1;transform:translate(-50%,0);}
+
+    /* ── 설정 안내(구글 밖에서 열었을 때) ── */
+    .setup{background:#fff;border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:var(--shadow);margin-top:8px;}
+    .setup h2{margin:0 0 8px;font-size:17px;}
+    .setup p,.setup li{font-size:13px;color:var(--ink-2);line-height:1.7;}
+    .setup ol{padding-left:18px;margin:8px 0;}
+    .setup code{background:#F3F5F3;border-radius:6px;padding:1px 6px;font-size:12px;}
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">⛳</span>
+        <div>
+          <h1>골프 레슨 예약</h1>
+          <p>최서인 · 이원 프로 · 20분 단위</p>
+        </div>
+      </div>
+      <button type="button" class="ghost-btn" id="btnMy">내 예약</button>
+    </header>
+
+    <div class="notice" id="policyNotice"><span class="dot"></span><span>당일 취소는 1회 차감됩니다. · 하루 1회(붙여서 최대 2타임·40분)만 예약 가능</span></div>
+
+    <nav class="pro-tabs" id="proTabs" aria-label="담당 프로 선택"></nav>
+
+    <section class="week-card" aria-label="주 이동">
+      <button type="button" class="wk-arrow" id="prevWeek" aria-label="이전 주">‹</button>
+      <div class="wk-center">
+        <strong id="weekLabel">불러오는 중…</strong>
+        <span id="weekSub">일·월은 정기휴무 · 프로가 연 시간만 예약</span>
+      </div>
+      <button type="button" class="wk-arrow" id="nextWeek" aria-label="다음 주">›</button>
+    </section>
+
+    <nav class="day-tabs" id="dayTabs" aria-label="요일 선택"></nav>
+    <div id="durRow"></div>
+
+    <main id="grid" class="grid" aria-live="polite">
+      <div class="loading"><div class="spinner"></div>시간표를 불러오는 중…</div>
+    </main>
+
+    <p class="footnote">
+      시간을 누르면 예약 창이 열립니다. 예약·취소는 이름과 연락처 뒷 4자리로 본인 확인을 합니다.<br>
+      한 회원은 두 프로 합산 <b>하루 1회(붙여서 최대 2타임·40분)만 예약 가능</b>합니다.<br>
+      붙여서 2타임은 예약 1회로 봅니다. 떨어뜨려 두 번(예: 13:00 한 번 + 14:00 한 번)은 예약할 수 없습니다.<br>
+      공휴일은 최서인 프로의 경우 토요일 시간표(09:00~11:40 · 13:00~16:40)로, 이원 프로는 토요일·공휴일에 12:00~18:40(19:00 종료)으로 운영합니다.<br>
+      일요일·월요일은 정기휴무라 기본적으로 예약이 막혀 있고, 프로가 임시로 연 시간만 예약할 수 있습니다.<br>
+      정시(:00) 시각은 붉은색으로 표시됩니다.<br>
+      회색 <b>예약불가</b> 칸은 프로 사정으로 예약을 받지 않는 시간입니다.
+    </p>
+  </div>
+
+  <div class="backdrop" id="backdrop"></div>
+
+  <section class="sheet" id="bookingSheet" role="dialog" aria-modal="true" aria-labelledby="bkTitle">
+    <div class="sheet-grip"></div>
+    <div id="bkBody"></div>
+  </section>
+
+  <section class="sheet" id="mySheet" role="dialog" aria-modal="true" aria-labelledby="myTitle">
+    <div class="sheet-grip"></div>
+    <div id="myBody"></div>
+  </section>
+
+  <div class="confirm" id="confirmBox" role="alertdialog" aria-modal="true">
+    <div class="confirm-card" id="confirmCard"></div>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script src="app-core.js"></script>
+  <script>
+  (function () {
+    'use strict';
+
+    var SLOT = 20;
+    var MEMBER_KEY = 'golfLessonBooking.member.v1';
+    var HAS_SERVER = !!(typeof LessonCore !== 'undefined' && LessonCore && LessonCore.Backend);
+
+    var state = {
+      data: null, pro: null, dayIndex: 0, duration: 1,
+      selected: null, loading: false, error: '',
+      my: null, myLoading: false, myQuery: null
+    };
+
+    /* ────────────────────────── 작은 도우미 ────────────────────────── */
+    function $(id) { return document.getElementById(id); }
+
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+
+    function toMin(t) { var p = String(t).split(':'); return Number(p[0]) * 60 + Number(p[1]); }
+
+    function toTime(m) {
+      var h = Math.floor(m / 60), mm = m % 60;
+      return (h < 10 ? '0' : '') + h + ':' + (mm < 10 ? '0' : '') + mm;
+    }
+
+    function addMin(t, n) { return toTime(toMin(t) + num(n)); }
+    function num(n) { return Number(n) || 0; }
+    function digits(s) { return String(s == null ? '' : s).replace(/\D/g, ''); }
+
+    function rangeText(times) {
+      if (!times || !times.length) return '';
+      return times[0] + ' ~ ' + addMin(times[times.length - 1], SLOT);
+    }
+
+    function durationText(n) { return num(n) === 2 ? '40분 (2타임 연속)' : '20분 (1타임)'; }
+
+    /** 하루 예약 규칙 안내 (서버 설정값을 그대로 사용) */
+    function dailyLimitShort() {
+      if (!state.data) return '';
+      var s = state.data.settings || {};
+      if (s.dailyNotice) return String(s.dailyNotice);
+      var slots = num(s.maxBookingSlots) || 2;
+      return '하루 1회(붙여서 최대 ' + slots + '타임·' + (slots * SLOT) + '분)만 예약 가능';
+    }
+
+    function closest(el, sel) {
+      while (el && el !== document) {
+        if (el.matches && el.matches(sel)) return el;
+        el = el.parentNode;
+      }
+      return null;
+    }
+
+    function proOf(id) {
+      var pros = (state.data && state.data.pros) || [];
+      for (var i = 0; i < pros.length; i++) if (pros[i].id === id) return pros[i];
+      return { id: id, name: '', period: '' };
+    }
+
+    function currentDay() {
+      if (!state.data || !state.data.grid[state.pro]) return null;
+      return state.data.grid[state.pro][state.dayIndex];
+    }
+
+    function currentMeta() {
+      return state.data ? state.data.days[state.dayIndex] : null;
+    }
+
+    /* ────────────────────────── 시간표 그리기 ────────────────────────── */
+    function blockCapacity(day, blockIndex, duration) {
+      var total = 0, open = 0;
+      for (var i = 0; i < day.slots.length; i++) {
+        var s = day.slots[i];
+        if (s.b !== blockIndex) continue;
+        total++;
+        if (s.s === 'open' && (num(duration) === 1 || s.two)) open++;
+      }
+      if (!total) return '';
+      if (!open) return '예약 마감';
+      return num(duration) === 2 ? '2타임 가능 ' + open + '곳' : '예약 가능 ' + open + '칸';
+    }
+
+    function restAfter(day, time) {
+      var rests = day.rests || [];
+      for (var i = 0; i < rests.length; i++) if (rests[i].after === time) return rests[i];
+      return null;
+    }
+
+    function restHTML(rest) {
+      var label = num(rest.minutes) <= 60 ? '휴게시간' : '휴게 · 미운영';
+      return '<div class="rest"><span class="rest-line"></span>'
+        + '<span class="rest-text">' + label + ' ' + esc(rest.from) + ' ~ ' + esc(rest.to) + '</span>'
+        + '<span class="rest-line"></span></div>';
+    }
+
+    function isPairStart(s) { return s && s.p === 'top'; }
+    function isPairNext(s) { return s && (s.p === 'bottom' || s.p === 'mid'); }
+
+    function slotAria(s) {
+      if (s.s === 'booked') return '예약됨';
+      if (s.s === 'past') return '마감';
+      if (s.s === 'blocked') return '예약불가';
+      return '예약 가능';
+    }
+
+    function slotHTML(day, s, i, duration, picked) {
+      var cls = 'slot s-' + s.s;
+      var pickedAt = picked.indexOf(s.t);
+      if (pickedAt >= 0) cls += ' is-pick';
+      if (s.s === 'open' && num(duration) === 2 && !s.two) cls += ' is-no2';
+      if (s.s === 'booked' && isPairNext(s)) cls += ' is-pair-b';
+
+      var body = '';
+      var action = '';
+      if (s.s === 'booked') {
+        body = '<span class="slot-body"><span class="slot-name">' + esc(s.n || '예약') + '</span>'
+          + (isPairStart(s) ? '<span class="slot-sub">40분 연속</span>' : '') + '</span>';
+      } else if (s.s === 'blocked') {
+        body = '<span class="slot-body"><span class="slot-name">' + esc(s.n || '예약불가') + '</span></span>';
+        action = '';
+      } else if (s.s === 'past') {
+        body = '<span class="slot-body"><span class="slot-sub">지난 시간</span></span>';
+        action = '<span class="slot-sub">마감</span>';
+      } else {
+        body = '<span class="slot-body"><span class="slot-name">예약 가능</span></span>';
+        if (num(duration) === 2 && !s.two) {
+          action = '<span class="slot-sub">2타임 불가</span>';
+        } else {
+          action = '<span class="slot-action">' + (pickedAt >= 0 ? '선택' : '예약') + '</span>';
+        }
+      }
+
+      return '<button type="button" class="' + cls + '"' + (s.s === 'open' ? '' : ' disabled')
+        + ' data-t="' + esc(s.t) + '" data-i="' + i + '"'
+        + (s.s === 'open' && num(duration) === 2 && !s.two ? ' data-two="0"' : '')
+        + ' aria-label="' + esc(s.t) + ' ' + slotAria(s) + '">'
+        + '<span class="slot-time' + (String(s.t).slice(-2) === '00' ? ' is-hour' : '') + '">' + esc(s.t) + '</span>' + body + action + '</button>';
+    }
+
+    function buildGridHTML(day, duration, selected, meta) {
+      if (!day || !day.slots || !day.slots.length) {
+        var isHoliday = meta && meta.holiday;
+        return '<div class="empty"><b>' + (isHoliday ? esc(meta.holiday) + ' · 레슨 없음' : '레슨이 없는 날입니다') + '</b>'
+          + (isHoliday ? '이 날은 공휴일이라 레슨을 운영하지 않습니다.' : '이 날은 레슨을 운영하지 않습니다.') + '</div>';
+      }
+      var heads = '';
+      var openCnt = 0;
+      for (var q = 0; q < day.slots.length; q++) if (day.slots[q].s === 'open') openCnt++;
+      if (day.regularClosed && !openCnt) {
+        heads = '<div class="day-note">일요일·월요일은 <b>정기휴무</b>입니다. 프로가 임시로 연 시간만 예약할 수 있습니다.</div>';
+      }
+      var picked = (selected && selected.times) || [];
+      var html = heads;
+      var blockAt = -1;
+      for (var i = 0; i < day.slots.length; i++) {
+        var s = day.slots[i];
+        if (s.b !== blockAt) {
+          blockAt = s.b;
+          html += '<div class="block-head"><span>' + esc((day.blocks && day.blocks[blockAt]) || '레슨') + '</span>'
+            + '<em>' + esc(blockCapacity(day, blockAt, duration)) + '</em></div>';
+        }
+        html += slotHTML(day, s, i, duration, picked);
+        var rest = restAfter(day, s.t);
+        if (rest) html += restHTML(rest);
+      }
+      return html;
+    }
+
+    function buildProTabs(data, activePro, dayIndex) {
+      var html = '';
+      for (var i = 0; i < data.pros.length; i++) {
+        var p = data.pros[i];
+        var day = data.grid[p.id][dayIndex];
+        var open = 0;
+        for (var j = 0; j < day.slots.length; j++) if (day.slots[j].s === 'open') open++;
+        var on = p.id === activePro;
+        var meta = !day.slots.length ? '휴무'
+          : (open ? '예약 가능 ' + open + '칸' : (day.regularClosed ? '휴무' : '마감'));
+        html += '<button type="button" class="pro-tab' + (on ? ' is-on' : '') + '" data-pro="' + esc(p.id) + '"'
+          + ' aria-pressed="' + (on ? 'true' : 'false') + '">'
+          + '<span class="pro-period">' + esc(p.period) + '</span>'
+          + '<span class="pro-name">' + esc(p.name) + ' 프로</span>'
+          + '<span class="pro-meta">' + esc(meta) + '</span>'
+          + '</button>';
+      }
+      return html;
+    }
+
+    function buildDayTabs(data, proId, activeIndex) {
+      var html = '';
+      for (var i = 0; i < data.days.length; i++) {
+        var d = data.days[i];
+        var day = data.grid[proId][i];
+        var booked = 0;   // 예약 '건수' (40분 예약은 1건)
+        var openCnt = 0;  // 예약 가능한 칸 (예약불가·마감 제외)
+        for (var j = 0; j < day.slots.length; j++) {
+          var sl = day.slots[j];
+          if (sl.s === 'open') openCnt++;
+          if (sl.s === 'booked' && sl.p !== 'bottom' && sl.p !== 'mid') booked++;
+        }
+        var cls = 'day-tab';
+        if (i === activeIndex) cls += ' is-on';
+        if (d.isPastDay) cls += ' is-past';
+        if (d.holiday) cls += ' is-holiday';
+        if (d.regularClosed && !openCnt) cls += ' is-closed';
+        if (d.holiday || num(d.dowNum) === 0) cls += ' is-red';
+        else if (num(d.dowNum) === 6) cls += ' is-blue';
+        var badge = d.isPastDay ? '지난 날'
+          : (d.regularClosed
+            ? (booked ? booked + '건' : (openCnt ? openCnt + '칸 열림' : '휴무'))
+            : (d.holiday ? d.holiday
+              : (booked ? booked + '건' : (day.slots.length && !openCnt ? '마감' : '여유'))));
+        html += '<button type="button" class="' + cls + '" data-day="' + i + '">'
+          + '<span class="day-dow">' + esc(d.dow) + '</span>'
+          + '<span class="day-date">' + esc(d.dateLabel) + '</span>'
+          + '<span class="day-badge">' + esc(badge) + '</span>'
+          + '</button>';
+      }
+      return html;
+    }
+
+    function buildDurToggle(duration) {
+      return '<div class="seg">'
+        + '<button type="button" class="seg-btn' + (num(duration) === 1 ? ' is-on' : '') + '" data-dur="1">1타임 <span>20분</span></button>'
+        + '<button type="button" class="seg-btn' + (num(duration) === 2 ? ' is-on' : '') + '" data-dur="2">2타임 연속 <span>40분</span></button>'
+        + '</div>';
+    }
+
+    /* ────────────────────────── 화면 갱신 ────────────────────────── */
+    function renderAll() {
+      if (!state.data) return;
+      $('proTabs').innerHTML = buildProTabs(state.data, state.pro, state.dayIndex);
+      $('dayTabs').innerHTML = buildDayTabs(state.data, state.pro, state.dayIndex);
+      $('durRow').innerHTML = buildDurToggle(state.duration);
+      $('weekLabel').textContent = state.data.week.label;
+      $('weekSub').textContent = state.data.week.index === 0
+        ? '이번 주 · 일·월은 정기휴무 · 프로가 연 시간만 예약'
+        : '일·월은 정기휴무 · 프로가 연 시간만 예약';
+      $('prevWeek').disabled = !state.data.week.prev;
+      $('nextWeek').disabled = !state.data.week.next;
+      if (state.data.settings) {
+        var noticeLine = state.data.settings.policy || '';
+        var limitLine = dailyLimitShort();
+        if (limitLine) noticeLine = noticeLine ? noticeLine + ' · ' + limitLine : limitLine;
+        if (noticeLine) $('policyNotice').innerHTML = '<span class="dot"></span><span>' + esc(noticeLine) + '</span>';
+      }
+      renderGrid();
+    }
+
+    function renderGrid() {
+      var el = $('grid');
+      if (state.loading) {
+        el.innerHTML = '<div class="loading"><div class="spinner"></div>시간표를 불러오는 중…</div>';
+        return;
+      }
+      if (state.error) {
+        el.innerHTML = '<div class="empty"><b>불러오지 못했습니다</b>' + esc(state.error) + '</div>';
+        return;
+      }
+      if (!state.data) {
+        el.innerHTML = '<div class="loading"><div class="spinner"></div>불러오는 중…</div>';
+        return;
+      }
+      el.innerHTML = buildGridHTML(currentDay(), state.duration, state.selected, currentMeta());
+    }
+
+    /* ────────────────────────── 서버 호출 ────────────────────────── */
+    function loadWeek(weekStart) {
+      state.loading = true;
+      state.error = '';
+      renderGrid();
+      if (!HAS_SERVER) return;
+      LessonCore.Backend.getSchedule(weekStart || '').then(afterLoad).catch(function (err) {
+        state.loading = false;
+        state.error = (err && err.message) ? err.message : '네트워크 오류가 발생했습니다. 잠시 후 다시 열어 주세요.';
+        renderGrid();
+      });
+    }
+
+    function afterLoad(res) {
+      state.loading = false;
+      if (!res || !res.ok) {
+        state.error = (res && res.message) ? res.message : '시간표를 불러오지 못했습니다.';
+        renderGrid();
+        return;
+      }
+      var keepDate = (state.data && state.data.days[state.dayIndex]) ? state.data.days[state.dayIndex].date : '';
+      state.data = res;
+      if (!state.pro) state.pro = res.pros[0].id;
+      var exists = false;
+      for (var i = 0; i < res.pros.length; i++) if (res.pros[i].id === state.pro) exists = true;
+      if (!exists) state.pro = res.pros[0].id;
+
+      var idx = -1;
+      if (keepDate) for (var k = 0; k < res.days.length; k++) if (res.days[k].date === keepDate) idx = k;
+      if (idx < 0) idx = pickInitialDay(res);
+      state.dayIndex = idx;
+      state.selected = null;
+      renderAll();
+    }
+
+    function pickInitialDay(data) {
+      for (var i = 0; i < data.days.length; i++) if (data.days[i].date === data.today) return i;
+      for (var j = 0; j < data.days.length; j++) if (!data.days[j].isPastDay) return j;
+      return 0;
+    }
+
+    function callServer(fn, payload, onOk, onFail) {
+      if (!HAS_SERVER) return;
+      var map = {
+        bookLesson: LessonCore.Backend.bookLesson,
+        cancelLesson: LessonCore.Backend.cancelLesson,
+        getMyBookings: LessonCore.Backend.getMyBookings
+      };
+      if (!map[fn]) { toast('알 수 없는 요청입니다.'); return; }
+      map[fn](payload).then(function (res) { onOk(res); }).catch(function (err) {
+        if (onFail) onFail(err);
+        else toast('통신 오류: ' + ((err && err.message) || err));
+      });
+    }
+
+    /* ────────────────────────── 예약하기 ────────────────────────── */
+    function onSlotSelect(time) {
+      var day = currentDay();
+      if (!day) return;
+      var times = [time];
+      if (num(state.duration) === 2) times.push(addMin(time, SLOT));
+      state.selected = { t: time, times: times };
+      renderGrid();
+      openBookingSheet();
+    }
+
+    function summaryRow(label, value) {
+      return '<div class="summary-row"><span>' + esc(label) + '</span><strong>' + esc(value) + '</strong></div>';
+    }
+
+    function openBookingSheet() {
+      var meta = currentMeta(), sel = state.selected;
+      if (!meta || !sel) return;
+      var p = proOf(state.pro);
+      var saved = loadMember();
+
+      $('bkBody').innerHTML = ''
+        + '<p class="sheet-kicker">예약 확인</p>'
+        + '<h2 class="sheet-title" id="bkTitle">' + esc(p.name) + ' 프로 레슨</h2>'
+        + '<div class="summary">'
+        + summaryRow('담당 프로', p.period + ' · ' + p.name + ' 프로')
+        + summaryRow('날짜', meta.dateLabel + ' (' + meta.dow + ')')
+        + summaryRow('시간', rangeText(sel.times))
+        + summaryRow('수업 길이', durationText(sel.times.length))
+        + '</div>'
+        + '<div class="field" id="fName"><label for="bkName">회원 이름</label>'
+        + '<input id="bkName" type="text" autocomplete="name" maxlength="20" placeholder="예: 김지훈" value="' + esc(saved.name) + '">'
+        + '<p class="err">이름을 입력해 주세요.</p></div>'
+        + '<div class="field" id="fLast4"><label for="bkLast4">연락처 뒷 4자리</label>'
+        + '<input id="bkLast4" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="4" placeholder="예: 1234" value="' + esc(saved.last4) + '">'
+        + '<p class="err">숫자 4자리를 입력해 주세요.</p></div>'
+        + '<p class="hint">취소할 때 본인 확인에 쓰입니다. 예약 후 [내 예약]에서 같은 이름·뒷자리로 조회하고 취소할 수 있습니다.</p>'
+        + (dailyLimitShort() ? '<p class="hint">한 회원은 두 프로 합산 <b>' + esc(dailyLimitShort()) + '</b>합니다. 떨어뜨려 두 번 예약은 되지 않고, 이어서 하려면 [내 예약]에서 취소한 뒤 [2타임 연속]으로 다시 예약해 주세요.</p>' : '')
+        + '<p class="warn"><span>!</span><span><b>당일 취소는 1회 차감됩니다.</b> 일정을 확인하고 예약해 주세요.</span></p>'
+        + '<button type="button" class="btn-primary" id="bkSubmit">예약 확정</button>'
+        + '<button type="button" class="btn-ghost" id="bkClose">닫기</button>';
+
+      openSheet('bookingSheet');
+      $('bkSubmit').addEventListener('click', submitBooking);
+      $('bkClose').addEventListener('click', closeSheets);
+      if (!saved.name) setTimeout(function () { var el = $('bkName'); if (el) el.focus(); }, 240);
+    }
+
+    function setFieldError(id, on) {
+      var f = $(id);
+      if (f) f.className = 'field' + (on ? ' is-error' : '');
+    }
+
+    function submitBooking() {
+      var name = ($('bkName').value || '').replace(/\s+/g, ' ').trim();
+      var last4 = digits($('bkLast4').value).slice(-4);
+      var bad = false;
+      if (!name) { setFieldError('fName', true); bad = true; } else setFieldError('fName', false);
+      if (last4.length !== 4) { setFieldError('fLast4', true); bad = true; } else setFieldError('fLast4', false);
+      if (bad) return;
+
+      var meta = currentMeta();
+      var payload = {
+        pro: state.pro,
+        date: meta.date,
+        time: state.selected.t,
+        duration: state.selected.times.length,
+        name: name,
+        last4: last4
+      };
+      var btn = $('bkSubmit');
+      btn.disabled = true;
+      btn.textContent = '예약하는 중…';
+
+      callServer('bookLesson', payload, function (res) {
+        btn.disabled = false;
+        btn.textContent = '예약 확정';
+        if (!res || !res.ok) {
+          toast((res && res.message) || '예약에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+          if (res && (res.code === 'SLOT_TAKEN' || res.code === 'PAST_SLOT' || res.code === 'INVALID_DURATION' || res.code === 'INVALID_TIME'
+            || res.code === 'DAILY_LIMIT' || res.code === 'ADJACENT_BOOKING')) {
+            closeSheets();
+            loadWeek(state.data ? state.data.week.start : '');
+          }
+          return;
+        }
+        saveMember(name, last4);
+        showSuccess(res.booked);
+        loadWeek(state.data ? state.data.week.start : '');
+      }, function (err) {
+        btn.disabled = false;
+        btn.textContent = '예약 확정';
+        toast('통신 오류: ' + ((err && err.message) || err));
+      });
+    }
+
+    function showSuccess(b) {
+      $('bkBody').innerHTML = ''
+        + '<div class="done">'
+        + '<div class="done-mark">✓</div>'
+        + '<h2 class="sheet-title" id="bkTitle" style="margin-bottom:6px">예약이 완료되었습니다</h2>'
+        + '<p class="hint" style="font-size:13px;color:#4A5A50">' + esc(b.proName) + ' 프로 · '
+        + esc(b.dateLabel) + ' (' + esc(b.dow) + ') ' + esc(rangeText(b.slots)) + '</p>'
+        + '</div>'
+        + '<div class="summary">'
+        + summaryRow('회원', b.name)
+        + summaryRow('담당 프로', b.period + ' · ' + b.proName + ' 프로')
+        + summaryRow('수업 길이', durationText(b.duration))
+        + '</div>'
+        + '<p class="warn"><span>!</span><span><b>당일 취소는 1회 차감됩니다.</b> 취소는 [내 예약]에서 하실 수 있습니다.</span></p>'
+        + '<button type="button" class="btn-primary" id="doneOk">확인</button>';
+      var btn = $('doneOk');
+      if (btn) btn.addEventListener('click', closeSheets);
+    }
+
+    /* ────────────────────────── 내 예약 / 취소 ────────────────────────── */
+    function openMySheet() {
+      var saved = loadMember();
+      state.myQuery = { name: saved.name || '', last4: saved.last4 || '' };
+      state.my = null;
+      renderMySheet();
+      openSheet('mySheet');
+    }
+
+    function renderMySheet() {
+      var q = state.myQuery || { name: '', last4: '' };
+      $('myBody').innerHTML = ''
+        + '<p class="sheet-kicker">내 예약</p>'
+        + '<h2 class="sheet-title" id="myTitle">예약 조회 · 취소</h2>'
+        + '<p class="hint">예약할 때 입력한 이름과 연락처 뒷 4자리로 조회합니다.</p>'
+        + '<div class="field" id="fMyName"><label for="myName">회원 이름</label>'
+        + '<input id="myName" type="text" maxlength="20" placeholder="예: 김지훈" value="' + esc(q.name) + '"></div>'
+        + '<div class="field" id="fMyLast4"><label for="myLast4">연락처 뒷 4자리</label>'
+        + '<input id="myLast4" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="예: 1234" value="' + esc(q.last4) + '"></div>'
+        + '<button type="button" class="btn-primary" id="mySubmit">예약 조회</button>'
+        + '<div id="myResult">' + renderMyResult() + '</div>'
+        + '<button type="button" class="btn-ghost" id="myClose">닫기</button>';
+
+      $('mySubmit').addEventListener('click', function () { lookupMy(false); });
+      $('myClose').addEventListener('click', closeSheets);
+      $('myResult').addEventListener('click', function (e) {
+        var btn = closest(e.target, '[data-cancel]');
+        if (btn) askCancel(btn.getAttribute('data-cancel'));
+      });
+    }
+
+    function renderMyResult() {
+      if (state.myLoading) return '<div class="loading"><div class="spinner"></div>조회 중…</div>';
+      if (!state.my) return '';
+      if (!state.my.ok) {
+        return '<div class="empty" style="padding:22px 6px">' + esc(state.my.message || '조회에 실패했습니다.') + '</div>';
+      }
+      var list = state.my.bookings || [];
+      var html = '';
+      if (!list.length) {
+        html += '<div class="empty" style="padding:26px 6px"><b>앞으로의 예약이 없습니다</b>'
+          + '이름과 연락처 뒷 4자리를 다시 확인해 주세요.</div>';
+      } else {
+        html += '<p class="hint" style="margin:14px 0 8px">' + esc(list.length) + '건의 예약이 있습니다.</p>';
+        for (var i = 0; i < list.length; i++) {
+          var b = list[i];
+          var key = b.pro + '|' + b.date + '|' + b.start;
+          html += '<div class="my-item">'
+            + '<div class="my-top">'
+            + '<span class="tag">' + esc(b.period) + ' ' + esc(b.proName) + '</span>'
+            + (b.sameDay ? '<span class="tag today">오늘</span>' : '')
+            + '</div>'
+            + '<div class="my-when">' + esc(b.dateLabel) + ' (' + esc(b.dow) + ') ' + esc(b.start) + ' ~ ' + esc(b.end) + '</div>'
+            + '<div class="my-time">' + esc(durationText(b.duration)) + '</div>'
+            + '<div class="my-actions"><button type="button" class="link-danger" data-cancel="' + esc(key) + '">예약 취소</button></div>'
+            + '</div>';
+        }
+      }
+      if (num(state.my.sameDayCancelCount) > 0) {
+        html += '<p class="hint">이번 달 당일 취소 ' + esc(state.my.sameDayCancelCount) + '회 · 1회 차감 대상입니다.</p>';
+      }
+      return html;
+    }
+
+    function lookupMy(silent) {
+      var name, last4;
+      if (silent && state.myQuery) {
+        name = state.myQuery.name;
+        last4 = state.myQuery.last4;
+      } else {
+        name = ($('myName').value || '').replace(/\s+/g, ' ').trim();
+        last4 = digits($('myLast4').value).slice(-4);
+        if (!name) { setFieldError('fMyName', true); return; }
+        setFieldError('fMyName', false);
+        if (last4.length !== 4) { setFieldError('fMyLast4', true); return; }
+        setFieldError('fMyLast4', false);
+      }
+      state.myQuery = { name: name, last4: last4 };
+      state.myLoading = true;
+      $('myResult').innerHTML = renderMyResult();
+
+      callServer('getMyBookings', { name: name, last4: last4 }, function (res) {
+        state.myLoading = false;
+        state.my = res || { ok: false, message: '조회에 실패했습니다.' };
+        $('myResult').innerHTML = renderMyResult();
+        if (!state.my.ok) toast(state.my.message || '조회에 실패했습니다.');
+      }, function (err) {
+        state.myLoading = false;
+        state.my = { ok: false, message: '통신 오류: ' + ((err && err.message) || err) };
+        $('myResult').innerHTML = renderMyResult();
+      });
+    }
+
+    function askCancel(key) {
+      var parts = String(key).split('|');
+      var list = (state.my && state.my.bookings) || [];
+      var b = null;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].pro === parts[0] && list[i].date === parts[1] && list[i].start === parts[2]) b = list[i];
+      }
+      if (!b) return;
+
+      confirmDialog({
+        title: b.sameDay ? '오늘 수업을 취소할까요?' : '예약을 취소할까요?',
+        body: '<b>' + esc(b.dateLabel) + ' (' + esc(b.dow) + ') ' + esc(b.start) + ' ~ ' + esc(b.end) + '</b><br>'
+          + esc(b.period) + ' · ' + esc(b.proName) + ' 프로 · ' + esc(durationText(b.duration)),
+        warning: b.sameDay ? '오늘 수업을 취소하면 당일 취소로 1회 차감됩니다.' : '',
+        okLabel: '예약 취소',
+        noLabel: '그만두기',
+        danger: true,
+        onOk: function () { cancelNow(b); }
+      });
+    }
+
+    function cancelNow(b) {
+      callServer('cancelLesson', {
+        pro: b.pro,
+        date: b.date,
+        time: b.start,
+        name: state.myQuery ? state.myQuery.name : '',
+        last4: state.myQuery ? state.myQuery.last4 : ''
+      }, function (res) {
+        if (!res || !res.ok) {
+          toast((res && res.message) || '취소에 실패했습니다.');
+          return;
+        }
+        toast(res.message || '예약이 취소되었습니다.');
+        lookupMy(true);
+        loadWeek(state.data ? state.data.week.start : '');
+      }, function (err) {
+        toast('통신 오류: ' + ((err && err.message) || err));
+      });
+    }
+
+    /* ────────────────────────── 공통 UI ────────────────────────── */
+    var toastTimer = null;
+    function toast(msg) {
+      var el = $('toast');
+      el.textContent = msg;
+      el.classList.add('is-on');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () { el.classList.remove('is-on'); }, 3400);
+    }
+
+    function openSheet(id) {
+      $('backdrop').classList.add('is-on');
+      $(id).classList.add('is-on');
+      document.body.style.overflow = 'hidden';
+    }
+
+    function closeSheets() {
+      $('backdrop').classList.remove('is-on');
+      $('bookingSheet').classList.remove('is-on');
+      $('mySheet').classList.remove('is-on');
+      document.body.style.overflow = '';
+      if (state.selected) {
+        state.selected = null;
+        renderGrid();
+      }
+    }
+
+    function closeConfirm() { $('confirmBox').classList.remove('is-on'); }
+
+    function confirmDialog(opts) {
+      $('confirmCard').innerHTML = ''
+        + '<h3 style="margin:0 0 8px;font-size:17px;font-weight:800">' + esc(opts.title) + '</h3>'
+        + '<div style="font-size:13.5px;color:#4A5A50;line-height:1.65">' + opts.body + '</div>'
+        + (opts.warning ? '<p class="warn" style="margin:14px 0 0"><span>!</span><span>' + esc(opts.warning) + '</span></p>' : '')
+        + '<div class="confirm-actions">'
+        + '<button type="button" class="btn-ghost" id="cfNo">' + esc(opts.noLabel || '닫기') + '</button>'
+        + '<button type="button" class="btn-primary" id="cfYes"' + (opts.danger ? ' style="background:#B3261E"' : '') + '>'
+        + esc(opts.okLabel || '확인') + '</button>'
+        + '</div>';
+      $('confirmBox').classList.add('is-on');
+      $('cfNo').addEventListener('click', closeConfirm);
+      $('cfYes').addEventListener('click', function () {
+        closeConfirm();
+        opts.onOk();
+      });
+    }
+
+    function loadMember() {
+      try {
+        var raw = localStorage.getItem(MEMBER_KEY);
+        if (!raw) return { name: '', last4: '' };
+        var o = JSON.parse(raw);
+        return { name: String(o.name || ''), last4: String(o.last4 || '') };
+      } catch (e) {
+        return { name: '', last4: '' };
+      }
+    }
+
+    function saveMember(name, last4) {
+      try { localStorage.setItem(MEMBER_KEY, JSON.stringify({ name: name, last4: last4 })); } catch (e) {}
+    }
+
+    /* ────────────────────────── 이벤트 연결 ────────────────────────── */
+    function wireEvents() {
+      $('proTabs').addEventListener('click', function (e) {
+        var btn = closest(e.target, '[data-pro]');
+        if (!btn) return;
+        state.pro = btn.getAttribute('data-pro');
+        state.selected = null;
+        renderAll();
+      });
+
+      $('dayTabs').addEventListener('click', function (e) {
+        var btn = closest(e.target, '[data-day]');
+        if (!btn) return;
+        state.dayIndex = Number(btn.getAttribute('data-day'));
+        state.selected = null;
+        renderAll();
+      });
+
+      $('durRow').addEventListener('click', function (e) {
+        var btn = closest(e.target, '[data-dur]');
+        if (!btn) return;
+        state.duration = Number(btn.getAttribute('data-dur'));
+        state.selected = null;
+        renderAll();
+      });
+
+      $('grid').addEventListener('click', function (e) {
+        var btn = closest(e.target, '.slot');
+        if (!btn || btn.disabled) return;
+        if (btn.getAttribute('data-two') === '0') {
+          toast('이 시간은 2타임 연속 예약이 불가합니다.\n휴게시간 직전이거나 그날 마지막 타임입니다. 1타임으로 예약해 주세요.');
+          return;
+        }
+        onSlotSelect(btn.getAttribute('data-t'));
+      });
+
+      $('prevWeek').addEventListener('click', function () {
+        if (state.data && state.data.week.prev) loadWeek(state.data.week.prev);
+      });
+      $('nextWeek').addEventListener('click', function () {
+        if (state.data && state.data.week.next) loadWeek(state.data.week.next);
+      });
+      $('btnMy').addEventListener('click', openMySheet);
+      $('backdrop').addEventListener('click', closeSheets);
+
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') { closeConfirm(); closeSheets(); }
+      });
+    }
+
+    function showSetupHelp() {
+      $('app').innerHTML = ''
+        + '<header class="topbar"><div class="brand"><span class="brand-mark">⛳</span>'
+        + '<div><h1>골프 레슨 예약</h1><p>연결 오류</p></div></div></header>'
+        + '<section class="setup"><h2>앱을 불러오지 못했습니다</h2>'
+        + '<p>인터넷 연결을 확인한 뒤 새로고침해 주세요.</p></section>';
+    }
+
+    function boot() {
+      if (!HAS_SERVER) { showSetupHelp(); return; }
+      wireEvents();
+      loadWeek('');
+    }
+
+    if (typeof window !== 'undefined') {
+      window.LESSON_APP = {
+        buildGridHTML: buildGridHTML,
+        buildDayTabs: buildDayTabs,
+        buildProTabs: buildProTabs,
+        buildDurToggle: buildDurToggle,
+        slotHTML: slotHTML,
+        blockCapacity: blockCapacity,
+        rangeText: rangeText,
+        addMin: addMin,
+        toMin: toMin,
+        toTime: toTime,
+        durationText: durationText,
+        dailyLimitShort: dailyLimitShort,
+        // 점검·디버깅용 (화면 동작 확인)
+        internal: {
+          state: state,
+          afterLoad: afterLoad,
+          renderAll: renderAll,
+          renderGrid: renderGrid,
+          openBookingSheet: openBookingSheet,
+          submitBooking: submitBooking,
+          openMySheet: openMySheet,
+          renderMySheet: renderMySheet,
+          lookupMy: lookupMy,
+          askCancel: askCancel,
+          cancelNow: cancelNow,
+          closeSheets: closeSheets
+        }
+      };
+    }
+
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+      else boot();
+    }
+  })();
+  </script>
+</body>
+</html>
