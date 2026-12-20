@@ -65,6 +65,8 @@
     .mini-btn{border:1px solid var(--line);background:#fff;color:var(--ink-2);border-radius:999px;padding:7px 11px;
       font-size:12px;font-weight:800;text-decoration:none;box-shadow:var(--shadow);white-space:nowrap;}
     .mini-btn.dark{background:var(--dark);border-color:var(--dark);color:#fff;}
+    .mini-btn.export{color:var(--green);border-color:var(--green-line);background:var(--green-soft);}
+    .mini-btn:disabled{opacity:.6;}
 
     /* ── 프로 / 주 / 요일 ── */
     .pro-tabs{display:flex;gap:7px;margin:2px 0 8px;}
@@ -319,6 +321,7 @@
         <div><h1>관리자</h1><p>최서인 · 이원 프로</p></div>
       </div>
       <div class="top-actions">
+        <button type="button" class="mini-btn export" id="exportBtn" title="전체 예약·취소·차단 내역을 엑셀(CSV)로 내려받기">📥 엑셀 백업</button>
         <a class="mini-btn" id="sheetLink" href="#" target="_blank" rel="noopener">DB 관리</a>
         <button type="button" class="mini-btn dark" id="lockBtn">잠금</button>
       </div>
@@ -1529,6 +1532,110 @@
       });
     }
 
+    /* ────────────────────────── 엑셀 백업 (CSV) ────────────────────────── */
+    function proNameOf_(id) {
+      if (id === 'choi') return '최서인';
+      if (id === 'won') return '이원';
+      return '';
+    }
+
+    function blockTimeLabel_(b) {
+      if (b.allDay || !b.start) return '종일';
+      if (!b.end) return b.start + ' ~ 종일';
+      if (b.end === b.start) return b.start + ' (1칸)';
+      return b.start + ' ~ ' + b.end;
+    }
+
+    function csvCell_(v) {
+      var s = String(v == null ? '' : v);
+      if (/[",\r\n]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    }
+
+    /** admin_export_all 응답 → UTF-8 BOM CSV 문자열 (엑셀에서 한글 안 깨짐) */
+    function buildBackupCsv(raw) {
+      var HEAD = ['구분', '날짜', '시간', '프로', '회원명', '연락처(뒷4자리)', '예약유형/상태', '비고/사유', '생성일시'];
+      var rows = [], i, r;
+      var bookings = (raw && raw.bookings) || [];
+      var cancels = (raw && raw.cancels) || [];
+      var blocks = (raw && raw.blocks) || [];
+      for (i = 0; i < bookings.length; i++) {
+        r = bookings[i];
+        rows.push({ date: r.date || '', t: r.time || '', ord: 0, cells: [
+          '예약', r.date || '', r.time || '', r.proName || proNameOf_(r.pro), r.name || '', r.last4 || '',
+          r.status || '예약', '', r.bookedAt || ''
+        ] });
+      }
+      for (i = 0; i < cancels.length; i++) {
+        r = cancels[i];
+        rows.push({ date: r.date || '', t: r.time || '', ord: 1, cells: [
+          '취소', r.date || '', r.time || '', r.proName || proNameOf_(r.pro), r.name || '', r.last4 || '',
+          r.sameDay ? '당일 취소' : '사전 취소', (num(r.slots) || 1) + '타임', r.cancelledAt || ''
+        ] });
+      }
+      for (i = 0; i < blocks.length; i++) {
+        r = blocks[i];
+        var isOpen = !!r.open || /^(임시오픈|오픈|해제|허용|열기)/.test(String(r.reason || '').trim());
+        rows.push({ date: r.date || '', t: r.allDay ? '' : (r.start || ''), ord: 2, cells: [
+          '차단', r.date || '', blockTimeLabel_(r), r.proName || (r.pro ? proNameOf_(r.pro) : '전체'), '', '',
+          isOpen ? '임시 오픈' : '예약불가', r.reason || '', r.createdAt || ''
+        ] });
+      }
+      rows.sort(function (a, b) {
+        if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+        if (a.t !== b.t) return a.t < b.t ? -1 : 1;
+        return a.ord - b.ord;
+      });
+      var lines = [HEAD.map(csvCell_).join(',')];
+      for (i = 0; i < rows.length; i++) lines.push(rows[i].cells.map(csvCell_).join(','));
+      return '\uFEFF' + lines.join('\r\n') + '\r\n';
+    }
+
+    function downloadCsv_(filename, csvText) {
+      var blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () {
+        if (a.parentNode) a.parentNode.removeChild(a);
+        if (URL.revokeObjectURL) URL.revokeObjectURL(url);
+      }, 1500);
+    }
+
+    function exportBackup() {
+      if (!HAS_SERVER) { toast('앱을 불러오지 못했습니다.'); return; }
+      var btn = $('exportBtn');
+      if (!btn || btn.disabled) return;
+      var label = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '⏳ 저장 중…';
+      LessonCore.Backend.adminExportAll(state.pin).then(function (raw) {
+        btn.disabled = false;
+        btn.textContent = label;
+        if (!raw || !raw.ok) {
+          if (raw && raw.code === 'UNAUTHORIZED') { lockApp('다시 로그인해 주세요.'); return; }
+          toast((raw && raw.message) || '백업 파일을 만들지 못했습니다.');
+          return;
+        }
+        var today = raw.today || '';
+        if (!today) {
+          var d = new Date();
+          today = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+        }
+        downloadCsv_('골프레슨_백업_' + today + '.csv', buildBackupCsv(raw));
+        toast('엑셀 백업 파일을 내려받았습니다.\n예약 ' + ((raw.bookings || []).length) + '줄 · 취소 '
+          + ((raw.cancels || []).length) + '건 · 차단 ' + ((raw.blocks || []).length) + '줄');
+      }).catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = label;
+        toast('통신 오류: ' + ((err && err.message) || err));
+      });
+    }
+
     /* ────────────────────────── 이벤트 연결 ────────────────────────── */
     function wireEvents() {
       $('keypad').addEventListener('click', function (e) {
@@ -1641,6 +1748,8 @@
         if (!state.sheetUrl) e.preventDefault();
       });
 
+      $('exportBtn').addEventListener('click', exportBackup);
+
       document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { closeConfirm(); closeSheets(); }
       });
@@ -1675,6 +1784,7 @@
         rangeText: rangeText,
         durationText: durationText,
         addMin: addMin,
+        buildBackupCsv: buildBackupCsv,
         internal: {
           state: state,
           afterLoad: afterLoad,
@@ -1702,6 +1812,7 @@
           cancelNow: cancelNow,
           removeBlock: removeBlock,
           addBlockFromForm: addBlockFromForm,
+          exportBackup: exportBackup,
           closeSheets: closeSheets,
           confirmDialog: confirmDialog
         }

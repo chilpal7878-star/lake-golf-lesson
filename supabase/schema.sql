@@ -857,6 +857,74 @@ begin
   );
 end $$;
 
+-- ── 관리자: 엑셀 백업 — 전체 예약 · 취소 · 차단 내역 (주/건수 제한 없음) ────────
+create or replace function public.admin_export_all(p_pin text)
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare
+  v_bookings jsonb; v_cancels jsonb; v_blocks jsonb;
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
+  end if;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'id', b.id,
+      'date', to_char(b.date, 'YYYY-MM-DD'),
+      'dow', public.dow_label(b.date),
+      'pro', b.pro_id,
+      'proName', public.pro_name(b.pro_id),
+      'time', b.time,
+      'name', b.name,
+      'last4', b.last4,
+      'status', b.status,
+      'bookedAt', to_char(b.booked_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')
+    ) order by b.date, b.time, b.pro_id, b.id), '[]'::jsonb)
+    into v_bookings
+  from public.bookings b;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'id', c.id,
+      'date', to_char(c.date, 'YYYY-MM-DD'),
+      'dow', public.dow_label(c.date),
+      'pro', c.pro_id,
+      'proName', public.pro_name(c.pro_id),
+      'time', c.time,
+      'slots', c.slot_count,
+      'name', c.name,
+      'last4', c.last4,
+      'sameDay', c.same_day,
+      'cancelledAt', to_char(c.cancelled_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')
+    ) order by c.date, c.time, c.pro_id, c.id), '[]'::jsonb)
+    into v_cancels
+  from public.cancellations c;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'id', b.id,
+      'date', to_char(b.date, 'YYYY-MM-DD'),
+      'dow', public.dow_label(b.date),
+      'pro', coalesce(b.pro_id, ''),
+      'proName', coalesce(public.pro_name(b.pro_id), ''),
+      'allDay', b.all_day,
+      'start', b.start_time,
+      'end', b.end_time,
+      'reason', b.reason,
+      'open', public.is_open_reason(b.reason),
+      'createdAt', to_char(b.created_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')
+    ) order by b.date, b.start_time, b.id), '[]'::jsonb)
+    into v_blocks
+  from public.blocked_slots b;
+
+  return jsonb_build_object(
+    'ok', true,
+    'exportedAt', public.kr_now_key(),
+    'today', public.kr_today_key(),
+    'bookings', v_bookings,
+    'cancels', v_cancels,
+    'blocks', v_blocks
+  );
+end $$;
+
 -- ── 관리자: 대리 예약 (하루 1회 제한 없음, 정기휴무 시간도 저장) ────────────
 create or replace function public.admin_book_lesson(p_pin text, p_payload jsonb)
 returns jsonb
@@ -1148,12 +1216,13 @@ begin
       else '차단을 해제했습니다.' end);
 end $$;
 
--- ── 권한: RPC 9개만 anon 에게 실행 허용 ─────────────────────────────────────
+-- ── 권한: RPC 10개만 anon 에게 실행 허용 ─────────────────────────────────────
 revoke all on function public.member_week(text) from public;
 revoke all on function public.book_lesson(jsonb) from public;
 revoke all on function public.cancel_lesson(jsonb) from public;
 revoke all on function public.get_my_bookings(jsonb) from public;
 revoke all on function public.admin_get_data(text, text) from public;
+revoke all on function public.admin_export_all(text) from public;
 revoke all on function public.admin_book_lesson(text, jsonb) from public;
 revoke all on function public.admin_cancel_lesson(text, jsonb) from public;
 revoke all on function public.admin_add_block(text, jsonb) from public;
@@ -1164,6 +1233,7 @@ grant execute on function public.book_lesson(jsonb) to anon, authenticated;
 grant execute on function public.cancel_lesson(jsonb) to anon, authenticated;
 grant execute on function public.get_my_bookings(jsonb) to anon, authenticated;
 grant execute on function public.admin_get_data(text, text) to anon, authenticated;
+grant execute on function public.admin_export_all(text) to anon, authenticated;
 grant execute on function public.admin_book_lesson(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_cancel_lesson(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_add_block(text, jsonb) to anon, authenticated;

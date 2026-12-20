@@ -17,9 +17,9 @@
 | 파일 | 설명 |
 |---|---|
 | `index.html` | 회원용 예약 화면 (모바일 최적화) |
-| `admin.html` | 관리자 화면 — 같은 주소에 `?mode=admin`, PIN `1004` |
+| `admin.html` | 관리자 화면 — 같은 주소에 `?mode=admin`, PIN `1004` · 상단 `📥 엑셀 백업`(전체 예약·취소·차단 CSV 내려받기) |
 | `app-core.js` | 공용 코어 — 시간표·예약 규칙 계산(기존 `Code.gs` 이식) + Supabase RPC 연결 |
-| `supabase/schema.sql` | 테이블 5개 · RPC 9개 · 권한 설정 (SQL Editor에 한 번에 붙여넣기) |
+| `supabase/schema.sql` | 테이블 5개 · RPC 10개 · 권한 설정 (SQL Editor에 한 번에 붙여넣기) |
 
 ## 구조
 
@@ -29,9 +29,10 @@
   - `blocked_slots` — 예약불가 / 일·월 임시 오픈 (`pro_id` null = 전체)
   - `holidays` — 음력·대체·임시 공휴일 (양력 8개는 함수에 내장)
   - `admin_config` — 관리자 PIN (비공개, `admin_check_pin`으로만 확인)
-- **RPC** (security definer, anon 실행 허용은 아래 9개만)
+- **RPC** (security definer, anon 실행 허용은 아래 10개만)
   - 회원: `member_week`, `book_lesson`, `cancel_lesson`, `get_my_bookings`
-  - 관리자(PIN 확인): `admin_get_data`, `admin_book_lesson`, `admin_cancel_lesson`, `admin_add_block`, `admin_remove_block`
+  - 관리자(PIN 확인): `admin_get_data`, `admin_export_all`, `admin_book_lesson`, `admin_cancel_lesson`, `admin_add_block`, `admin_remove_block`
+- **엑셀 백업**: 관리자 화면 상단 `📥 엑셀 백업` → `골프레슨_백업_YYYY-MM-DD.csv` (UTF-8 BOM, 엑셀에서 한글 안 깨짐). `admin_export_all`이 `bookings`·`cancellations`·`blocked_slots` **전체**를 돌려줍니다.
 - **접속 정보**: `app-core.js` 맨 위 `SUPABASE_URL` · `SUPABASE_ANON_KEY` (공개용 anon 키 — 비밀 아님)
   - `service_role` 키는 어디에도 넣지 않습니다.
 

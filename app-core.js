@@ -593,6 +593,7 @@
         return buildAdminData(raw);
       });
     },
+    adminExportAll: function (pin) { return rpc('admin_export_all', { p_pin: pin }); },
     adminBookLesson: function (pin, payload) { return rpc('admin_book_lesson', { p_pin: pin, p_payload: payload }); },
     adminCancelLesson: function (pin, payload) { return rpc('admin_cancel_lesson', { p_pin: pin, p_payload: payload }); },
     adminAddBlock: function (pin, payload) { return rpc('admin_add_block', { p_pin: pin, p_payload: payload }); },
