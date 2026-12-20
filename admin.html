@@ -82,14 +82,23 @@
     .pro-tab .pro-meta{font-size:10.5px;color:var(--muted);font-weight:600;}
     .pro-tab.is-on{background:var(--dark);border-color:var(--dark);color:#fff;}
     .pro-tab.is-on .pro-period,.pro-tab.is-on .pro-meta{color:rgba(255,255,255,.72);}
-    .week-card{display:flex;align-items:center;gap:7px;background:var(--card);border:1px solid var(--line);
-      border-radius:13px;padding:6px;margin-bottom:8px;box-shadow:var(--shadow);}
-    .wk-arrow{width:34px;height:36px;border-radius:9px;border:1px solid var(--line);background:#fff;color:var(--ink);
-      font-size:18px;line-height:1;font-weight:800;padding:0;}
+    .week-card{display:flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);
+      border-radius:12px;padding:4px 5px;margin-bottom:8px;box-shadow:var(--shadow);}
+    .wk-arrow{width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:#fff;color:var(--ink);
+      font-size:18px;line-height:1;font-weight:800;padding:0;flex:none;display:grid;place-items:center;}
     .wk-arrow:disabled{opacity:.28;}
     .wk-center{flex:1;text-align:center;min-width:0;}
-    .wk-center strong{display:block;font-size:13.5px;font-weight:800;letter-spacing:-.02em;}
-    .wk-center span{font-size:10.5px;color:var(--muted);font-weight:600;}
+    .wk-title{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;}
+    .wk-center strong{display:block;font-size:13.5px;line-height:1.25;font-weight:800;letter-spacing:-.02em;
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .wk-center span{display:block;font-size:10px;line-height:1.3;color:var(--muted);font-weight:600;
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .wk-today{flex:none;display:inline-flex;align-items:center;justify-content:center;height:22px;padding:0 8px;
+      border-radius:999px;border:1px solid var(--green-line);background:var(--green-soft);color:var(--green);
+      font-size:10.5px;font-weight:800;letter-spacing:-.01em;line-height:1;white-space:nowrap;}
+    .wk-today:active{background:#DCEEE3;}
+    .wk-today.is-current{background:var(--green);border-color:var(--green);color:#fff;box-shadow:0 2px 6px rgba(30,107,70,.22);}
+    @media (max-width:340px){.wk-center span{font-size:9.5px;}}
     .day-tabs{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-bottom:9px;}
     .day-tab{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:6px 2px 5px;
       display:flex;flex-direction:column;align-items:center;gap:0;box-shadow:var(--shadow);min-width:0;color:var(--ink);}
@@ -337,7 +346,10 @@
       <section class="week-card" aria-label="주 이동">
         <button type="button" class="wk-arrow" id="prevWeek" aria-label="이전 주">‹</button>
         <div class="wk-center">
-          <strong id="weekLabel">불러오는 중…</strong>
+          <div class="wk-title">
+            <strong id="weekLabel">불러오는 중…</strong>
+            <button type="button" class="wk-today" id="btnToday" aria-label="이번 주 오늘로 이동">오늘</button>
+          </div>
           <span id="weekSub">일·월은 정기휴무 · 프로가 연 시간만 예약</span>
         </div>
         <button type="button" class="wk-arrow" id="nextWeek" aria-label="다음 주">›</button>
@@ -571,7 +583,10 @@
     }
 
     /* ────────────────────────── 서버 호출 ────────────────────────── */
-    function loadData(weekStart) {
+    var pendingToday = false;   // '오늘' 버튼으로 불러온 주에서는 오늘 날짜 탭을 엽니다
+
+    function loadData(weekStart, selectToday) {
+      pendingToday = !!selectToday;
       state.loading = true;
       state.error = '';
       if (state.tab === 'timetable') renderGrid();
@@ -580,6 +595,7 @@
           state.loading = false;
           afterLoad(res);
         }).catch(function (err) {
+          pendingToday = false;
           state.loading = false;
           state.error = (err && err.message) ? err.message : '통신 오류가 발생했습니다.';
           renderGrid();
@@ -588,6 +604,7 @@
 
     function afterLoad(res) {
       if (!res || !res.ok) {
+        pendingToday = false;
         if (res && res.code === 'UNAUTHORIZED') { lockApp('다시 로그인해 주세요.'); return; }
         state.loading = false;
         state.error = (res && res.message) ? res.message : '관리자 화면을 불러오지 못했습니다.';
@@ -608,8 +625,48 @@
       var idx = -1;
       if (keepDate) for (var k = 0; k < res.days.length; k++) if (res.days[k].date === keepDate) idx = k;
       if (idx < 0) idx = pickInitialDay(res);
+      if (pendingToday) {
+        pendingToday = false;
+        var ti = todayIndex(res);
+        if (ti >= 0) idx = ti;
+      }
       state.dayIndex = idx;
       renderAll();
+    }
+
+    function todayIndex(data) {
+      if (!data || !data.days) return -1;
+      for (var i = 0; i < data.days.length; i++) if (data.days[i].isToday) return i;
+      return -1;
+    }
+
+    /* 이번 주(오늘 포함)이면서 오늘 날짜 탭이 선택됐을 때만 '오늘' 버튼을 현재 표시로 */
+    function isOnToday() {
+      return !!(state.data && state.data.week.index === 0
+        && state.data.days[state.dayIndex] && state.data.days[state.dayIndex].isToday);
+    }
+
+    function updateTodayBtn() {
+      var btn = $('btnToday');
+      if (!btn) return;
+      var on = isOnToday();
+      btn.className = 'wk-today' + (on ? ' is-current' : '');
+      if (on) btn.setAttribute('aria-current', 'date');
+      else btn.removeAttribute('aria-current');
+    }
+
+    /* '오늘' 버튼: 이번 주로 돌아와 오늘 날짜 탭을 엽니다 */
+    function goToday() {
+      if (!HAS_SERVER) return;
+      if (state.data && state.data.week.index === 0) {
+        var ti = todayIndex(state.data);
+        if (ti >= 0) {
+          state.dayIndex = ti;
+          renderAll();
+          return;
+        }
+      }
+      loadData('', true);
     }
 
     function pickInitialDay(data) {
@@ -794,6 +851,7 @@
         : '일·월은 정기휴무 · 프로가 연 시간만 예약';
       $('prevWeek').disabled = !state.data.week.prev;
       $('nextWeek').disabled = !state.data.week.next;
+      updateTodayBtn();
       renderGrid();
       renderBlocks();
       renderStats();
@@ -1690,6 +1748,7 @@
       $('nextWeek').addEventListener('click', function () {
         if (state.data && state.data.week.next) loadData(state.data.week.next);
       });
+      $('btnToday').addEventListener('click', goToday);
       $('lockBtn').addEventListener('click', function () {
         confirmDialog({
           title: '잠글까요?',
@@ -1795,6 +1854,8 @@
           afterLoad: afterLoad,
           renderAll: renderAll,
           renderGrid: renderGrid,
+          goToday: goToday,
+          updateTodayBtn: updateTodayBtn,
           renderBlocks: renderBlocks,
           renderStats: renderStats,
           renderCancels: renderCancels,
