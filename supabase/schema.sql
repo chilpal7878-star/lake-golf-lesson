@@ -2,9 +2,12 @@
 --  ⛳ 골프 레슨 예약 (최서인·이원 프로) — Supabase 스키마 / RPC
 -- ----------------------------------------------------------------------------
 --  · 테이블: bookings(예약내역) · cancellations(취소기록) · blocked_slots(예약불가)
---            holidays(음력·대체·임시 공휴일) · admin_config(관리자 PIN, 비공개)
+--            holidays(음력·대체·임시 공휴일) · admin_config(관리자 PIN·연동 키, 비공개)
 --  · 모든 접근은 security definer RPC 로만. 테이블은 RLS 켜고 정책 없음(직접 접근 차단).
 --  · 앱(Code.gs)의 규칙을 그대로 옮겼습니다.
+--  · v2(2026-12-20): 회원관리 앱 자동 출석·차감 연동용 lesson_sync_feed,
+--    관리자 취소기록 삭제 admin_delete_cancellation 추가.
+--    (연동 키 admin_config.sync_key 값은 공개 저장소에 적지 않고 DB에만 저장합니다.)
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -604,7 +607,7 @@ begin
     'ok', true,
     'sameDay', v_same_day,
     'message', case when v_same_day
-      then '당일 취소로 처리되었습니다. 안내드린 대로 당일 취소는 1회 차감됩니다.'
+      then '당일 취소로 처리되었습니다. 안내드린 대로 당일 취소는 ' || v_cnt || '회 차감됩니다.'
       else '예약이 취소되었습니다. 비워진 시간은 다른 회원이 예약할 수 있습니다.' end,
     'cancelled', jsonb_build_object(
       'pro', v_pro, 'proName', public.pro_name(v_pro),
@@ -1098,7 +1101,7 @@ begin
   return jsonb_build_object(
     'ok', true,
     'message', case when v_same_day
-      then '당일 취소로 처리되었습니다. 안내드린 대로 당일 취소는 1회 차감됩니다.'
+      then '당일 취소로 처리되었습니다. 안내드린 대로 당일 취소는 ' || v_cnt || '회 차감됩니다.'
       else '예약이 취소되었습니다. 비워진 시간은 다른 회원이 예약할 수 있습니다.' end,
     'cancelled', jsonb_build_object(
       'pro', v_pro, 'proName', public.pro_name(v_pro),
@@ -1216,7 +1219,135 @@ begin
       else '차단을 해제했습니다.' end);
 end $$;
 
--- ── 권한: RPC 10개만 anon 에게 실행 허용 ─────────────────────────────────────
+-- ── 관리자: 취소기록 삭제 (당일취소면 회원관리 앱의 차감도 자동 복구) ───────
+create or replace function public.admin_delete_cancellation(p_pin text, p_id bigint)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_row public.cancellations;
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '비밀번호가 올바르지 않습니다.');
+  end if;
+
+  delete from public.cancellations c where c.id = p_id returning c.* into v_row;
+  if v_row.id is null then
+    return public.fail_json('NOT_FOUND', '이미 삭제되었거나 없는 취소 기록입니다. 새로고침 후 다시 시도해 주세요.');
+  end if;
+
+  return jsonb_build_object(
+    'ok', true,
+    'message', case when v_row.same_day
+      then '당일 취소 기록을 삭제했습니다. 회원관리의 레슨 차감도 함께 복구됩니다.'
+      else '취소 기록을 삭제했습니다.' end,
+    'deleted', jsonb_build_object(
+      'id', v_row.id,
+      'date', to_char(v_row.date, 'YYYY-MM-DD'),
+      'proId', v_row.pro_id,
+      'proName', public.pro_name(v_row.pro_id),
+      'time', v_row.time,
+      'slots', v_row.slot_count,
+      'name', v_row.name,
+      'last4', v_row.last4,
+      'sameDay', v_row.same_day,
+      'cancelledAt', to_char(v_row.cancelled_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')
+    )
+  );
+end $$;
+
+-- ── 연동: 회원관리 앱(Apps Script) 자동 출석·즉시 차감 피드 ───────────────────
+-- · admin_config.sync_key 와 같은 p_secret 을 보내야만 읽을 수 있습니다.
+--   (키 값은 공개 저장소에 적지 않습니다. DB 관리자만 아래처럼 한 번 넣습니다.)
+--   insert into public.admin_config(key, value) values ('sync_key', '<임의의 긴 문자열>')
+--   on conflict (key) do update set value = excluded.value;
+create or replace function public.lesson_sync_feed(p_secret text, p_from_date date default null)
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare
+  v_key text;
+  v_from date := coalesce(p_from_date, public.kr_today() - 7);
+  v_bookings jsonb;
+  v_cancels jsonb;
+begin
+  select c.value into v_key from public.admin_config c where c.key = 'sync_key';
+  if coalesce(v_key, '') = '' or v_key <> coalesce(p_secret, '') then
+    return public.fail_json('UNAUTHORIZED', '연동 키가 올바르지 않습니다.');
+  end if;
+
+  -- 예약: 붙어 있는 20분 칸은 한 건(1~2타임)으로 묶습니다. id = 그 묶음의 가장 작은 bookings.id
+  with valid as (
+    select b.id, b.pro_id, b.date, b.time, b.name, b.last4, b.booked_at
+    from public.bookings b
+    where b.date >= v_from
+      and not public.is_admin_label(b.name)
+  ),
+  seq as (
+    select v.*,
+      case when lag(v.time) over (partition by v.pro_id, v.date, public.name_key(v.name), v.last4 order by v.time) is null
+             or v.time::time <> (lag(v.time) over (partition by v.pro_id, v.date, public.name_key(v.name), v.last4 order by v.time))::time + interval '20 minutes'
+           then 1 else 0 end as newgrp
+    from valid v
+  ),
+  grp as (
+    select s.*,
+      sum(s.newgrp) over (partition by s.pro_id, s.date, public.name_key(s.name), s.last4 order by s.time) as gid
+    from seq s
+  ),
+  grouped as (
+    select min(g.id) as id,
+           g.pro_id,
+           g.date,
+           min(g.time) as slot_time,
+           least(count(*), 2)::int as duration_slots,
+           min(g.name) as name,
+           g.last4,
+           min(g.booked_at) as booked_at
+    from grp g
+    group by g.pro_id, g.date, public.name_key(g.name), g.last4, g.gid
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'id', x.id,
+      'pro', x.pro_id,
+      'pro_name', public.pro_name(x.pro_id),
+      'lesson_date', to_char(x.date, 'YYYY-MM-DD'),
+      'slot_time', x.slot_time,
+      'duration_slots', x.duration_slots,
+      'member_name', x.name,
+      'phone4', x.last4,
+      'booked_at', to_char(x.booked_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')
+    ) order by x.date, x.pro_id, x.slot_time, x.id), '[]'::jsonb)
+    into v_bookings
+  from grouped x;
+
+  -- 당일취소: same_day = true 이고 수업일(date)이 v_from 이후인 것
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'id', c.id,
+      'pro', c.pro_id,
+      'pro_name', public.pro_name(c.pro_id),
+      'lesson_date', to_char(c.date, 'YYYY-MM-DD'),
+      'slot_time', split_part(c.time, '~', 1),
+      'time_label', c.time,
+      'slots', greatest(1, least(coalesce(c.slot_count, 1), 2)),
+      'member_name', c.name,
+      'phone4', c.last4,
+      'cancelled_at', to_char(c.cancelled_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')
+    ) order by c.date, c.id), '[]'::jsonb)
+    into v_cancels
+  from public.cancellations c
+  where c.same_day and c.date >= v_from
+    and not public.is_admin_label(c.name);
+
+  return jsonb_build_object(
+    'ok', true,
+    'fromDate', to_char(v_from, 'YYYY-MM-DD'),
+    'today', public.kr_today_key(),
+    'now', public.kr_now_key(),
+    'bookings', v_bookings,
+    'same_day_cancellations', v_cancels
+  );
+end $$;
+
+-- ── 권한: 아래 RPC 만 anon 에게 실행 허용 ────────────────────────────────────
 revoke all on function public.member_week(text) from public;
 revoke all on function public.book_lesson(jsonb) from public;
 revoke all on function public.cancel_lesson(jsonb) from public;
@@ -1227,6 +1358,8 @@ revoke all on function public.admin_book_lesson(text, jsonb) from public;
 revoke all on function public.admin_cancel_lesson(text, jsonb) from public;
 revoke all on function public.admin_add_block(text, jsonb) from public;
 revoke all on function public.admin_remove_block(text, jsonb) from public;
+revoke all on function public.admin_delete_cancellation(text, bigint) from public;
+revoke all on function public.lesson_sync_feed(text, date) from public;
 
 grant execute on function public.member_week(text) to anon, authenticated;
 grant execute on function public.book_lesson(jsonb) to anon, authenticated;
@@ -1238,3 +1371,5 @@ grant execute on function public.admin_book_lesson(text, jsonb) to anon, authent
 grant execute on function public.admin_cancel_lesson(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_add_block(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_remove_block(text, jsonb) to anon, authenticated;
+grant execute on function public.admin_delete_cancellation(text, bigint) to anon, authenticated;
+grant execute on function public.lesson_sync_feed(text, date) to anon, authenticated;
