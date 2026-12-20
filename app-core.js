@@ -683,6 +683,16 @@
     },
     bookLesson: function (payload) { return rpc('book_lesson', { p_payload: payload }); },
     cancelLesson: function (payload) { return rpc('cancel_lesson', { p_payload: payload }); },
+    /* 같은 날 · 같은 프로 안에서만 시간 변경 (p_new_date 없음). id = get_my_bookings 의 예약 id */
+    rescheduleLesson: function (payload) {
+      payload = payload || {};
+      return rpc('reschedule_lesson', {
+        p_booking_id: String(payload.id == null ? '' : payload.id),
+        p_name: payload.name || '',
+        p_phone: payload.phone || '',
+        p_new_time: payload.newTime || ''
+      });
+    },
     getMyBookings: function (payload) { return rpc('get_my_bookings', { p_payload: payload }); },
     adminGetData: function (pin, weekStart) {
       return rpc('admin_get_data', { p_pin: pin, p_week_start: weekStart || '' }).then(function (raw) {

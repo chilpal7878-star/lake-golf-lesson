@@ -212,9 +212,23 @@
     .tag.today{background:var(--danger-soft);color:var(--danger);border-color:#F2CDCA;}
     .my-when{font-size:14.5px;font-weight:800;letter-spacing:-.02em;}
     .my-time{font-size:12.5px;color:var(--ink-2);margin-top:3px;font-weight:600;}
-    .my-actions{display:flex;justify-content:flex-end;margin-top:10px;}
+    .my-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;}
+    .link-edit{border:1px solid var(--green-line);background:var(--green-soft);color:var(--green);border-radius:10px;
+      padding:7px 12px;font-size:12.5px;font-weight:800;}
     .link-danger{border:1px solid #F0C9C5;background:#FFF6F5;color:var(--danger);border-radius:10px;
       padding:7px 12px;font-size:12.5px;font-weight:800;}
+    .my-notice{background:var(--green-soft);border:1px solid var(--green-line);color:var(--green);border-radius:12px;
+      padding:10px 12px;font-size:12.5px;font-weight:800;margin:12px 0 8px;line-height:1.5;}
+    /* ── 내 예약: 시간 변경 ── */
+    .rs-note{background:var(--gold-soft);border:1px solid var(--gold-line);color:var(--gold);border-radius:12px;
+      padding:9px 12px;font-size:12px;font-weight:800;margin:0 0 12px;line-height:1.5;}
+    .rs-legend{font-size:11.5px;color:var(--muted);margin:0 0 8px;line-height:1.5;font-weight:600;}
+    .rs-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:0 0 14px;max-height:300px;overflow-y:auto;padding:2px;}
+    .rs-slot{border:1px solid var(--line);background:#fff;border-radius:12px;padding:9px 2px;font-size:13.5px;font-weight:800;
+      color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.2;}
+    .rs-slot span{display:block;font-size:10.5px;color:var(--muted);font-weight:700;margin-top:2px;}
+    .rs-slot.is-on{background:var(--green);border-color:var(--green);color:#fff;box-shadow:0 4px 12px rgba(30,107,70,.24);}
+    .rs-slot.is-on span{color:rgba(255,255,255,.85);}
 
     /* ── 확인 팝업 ── */
     .confirm{position:fixed;inset:0;z-index:70;display:none;align-items:center;justify-content:center;
@@ -306,7 +320,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261220d"></script>
+  <script src="app-core.js?v=20261221a"></script>
   <script>
   (function () {
     'use strict';
@@ -318,7 +332,8 @@
     var state = {
       data: null, pro: null, dayIndex: 0, duration: 1,
       selected: null, loading: false, error: '',
-      my: null, myLoading: false, myQuery: null
+      my: null, myLoading: false, myQuery: null,
+      myNotice: '', rs: null
     };
 
     /* ────────────────────────── 작은 도우미 ────────────────────────── */
@@ -694,6 +709,7 @@
       var map = {
         bookLesson: LessonCore.Backend.bookLesson,
         cancelLesson: LessonCore.Backend.cancelLesson,
+        rescheduleLesson: LessonCore.Backend.rescheduleLesson,
         getMyBookings: LessonCore.Backend.getMyBookings
       };
       if (!map[fn]) { toast('알 수 없는 요청입니다.'); return; }
@@ -823,6 +839,8 @@
       var saved = loadMember();
       state.myQuery = { name: saved.name || '', last4: saved.last4 || '' };
       state.my = null;
+      state.myNotice = '';
+      state.rs = null;
       renderMySheet();
       openSheet('mySheet');
     }
@@ -831,13 +849,15 @@
       var q = state.myQuery || { name: '', last4: '' };
       $('myBody').innerHTML = ''
         + '<p class="sheet-kicker">내 예약</p>'
-        + '<h2 class="sheet-title" id="myTitle">예약 조회 · 취소</h2>'
+        + '<h2 class="sheet-title" id="myTitle">예약 조회 · 취소 · 시간 변경</h2>'
         + '<p class="hint">예약할 때 입력한 이름과 연락처 뒷 4자리로 조회합니다.</p>'
+        + '<div id="myQuery">'
         + '<div class="field" id="fMyName"><label for="myName">회원 이름</label>'
         + '<input id="myName" type="text" maxlength="20" placeholder="예: 김지훈" value="' + esc(q.name) + '"></div>'
         + '<div class="field" id="fMyLast4"><label for="myLast4">연락처 뒷 4자리</label>'
         + '<input id="myLast4" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="예: 1234" value="' + esc(q.last4) + '"></div>'
         + '<button type="button" class="btn-primary" id="mySubmit">예약 조회</button>'
+        + '</div>'
         + '<div id="myResult">' + renderMyResult() + '</div>'
         + '<button type="button" class="btn-ghost" id="myClose">닫기</button>';
 
@@ -845,11 +865,23 @@
       $('myClose').addEventListener('click', closeSheets);
       $('myResult').addEventListener('click', function (e) {
         var btn = closest(e.target, '[data-cancel]');
-        if (btn) askCancel(btn.getAttribute('data-cancel'));
+        if (btn) { askCancel(btn.getAttribute('data-cancel')); return; }
+        var chg = closest(e.target, '[data-change]');
+        if (chg) { openReschedule(chg.getAttribute('data-change')); return; }
+        var pick = closest(e.target, '[data-rs-pick]');
+        if (pick) { pickReschedule(pick.getAttribute('data-rs-pick')); return; }
+        if (closest(e.target, '[data-rs-back]')) {
+          state.rs = null;
+          setMyQueryVisible(true);
+          $('myResult').innerHTML = renderMyResult();
+          return;
+        }
+        if (closest(e.target, '#rsSubmit')) { confirmReschedule(); return; }
       });
     }
 
     function renderMyResult() {
+      if (state.rs) return renderReschedulePanel();
       if (state.myLoading) return '<div class="loading"><div class="spinner"></div>조회 중…</div>';
       if (!state.my) return '';
       if (!state.my.ok) {
@@ -857,6 +889,7 @@
       }
       var list = state.my.bookings || [];
       var html = '';
+      if (state.myNotice) html += '<p class="my-notice">✓ ' + esc(state.myNotice) + '</p>';
       if (!list.length) {
         html += '<div class="empty" style="padding:26px 6px"><b>앞으로의 예약이 없습니다</b>'
           + '이름과 연락처 뒷 4자리를 다시 확인해 주세요.</div>';
@@ -872,7 +905,9 @@
             + '</div>'
             + '<div class="my-when">' + esc(b.dateLabel) + ' (' + esc(b.dow) + ') ' + esc(b.start) + ' ~ ' + esc(b.end) + '</div>'
             + '<div class="my-time">' + esc(durationText(b.duration)) + '</div>'
-            + '<div class="my-actions"><button type="button" class="link-danger" data-cancel="' + esc(key) + '">예약 취소</button></div>'
+            + '<div class="my-actions">'
+            + (canReschedule(b) ? '<button type="button" class="link-edit" data-change="' + esc(key) + '">시간 변경</button>' : '')
+            + '<button type="button" class="link-danger" data-cancel="' + esc(key) + '">예약 취소</button></div>'
             + '</div>';
         }
       }
@@ -884,6 +919,11 @@
 
     function lookupMy(silent) {
       var name, last4;
+      if (!silent) {
+        state.myNotice = '';
+        state.rs = null;
+        setMyQueryVisible(true);
+      }
       if (silent && state.myQuery) {
         name = state.myQuery.name;
         last4 = state.myQuery.last4;
@@ -949,6 +989,226 @@
         loadWeek(state.data ? state.data.week.start : '');
       }, function (err) {
         toast('통신 오류: ' + ((err && err.message) || err));
+      });
+    }
+
+    /* ────────────────────────── 내 예약: 같은 날 · 같은 프로 시간 변경 ────────────────────────── */
+    function canReschedule(b) {
+      if (!b || b.id === undefined || b.id === null || b.id === '') return false;
+      var nowKey = state.data && state.data.now;
+      if (!nowKey) return true;
+      return (b.date + ' ' + b.start) > nowKey;
+    }
+
+    function findMyBooking(key) {
+      var parts = String(key).split('|');
+      var list = (state.my && state.my.bookings) || [];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].pro === parts[0] && list[i].date === parts[1] && list[i].start === parts[2]) return list[i];
+      }
+      return null;
+    }
+
+    function bookingTimes(b) {
+      var out = [];
+      for (var m = toMin(b.start); m < toMin(b.end); m += SLOT) out.push(toTime(m));
+      return out;
+    }
+
+    /* 같은 날 · 같은 프로에 이 예약 말고 더 있는 회원 예약 시간 (보통은 없음) */
+    function otherTimesSameDay(b) {
+      var list = (state.my && state.my.bookings) || [];
+      var out = [];
+      for (var i = 0; i < list.length; i++) {
+        var x = list[i];
+        if (x === b || x.pro !== b.pro || x.date !== b.date) continue;
+        out = out.concat(bookingTimes(x));
+      }
+      return out;
+    }
+
+    /* 그 날 그 프로 시간표에서 '변경하면 고를 수 있는 시작 시간' 목록
+       — 지난 시간 · 다른 회원 예약 · 예약불가 · 정기휴무(임시 오픈 안 됨) 제외,
+         이 예약이 쓰던 칸은 옮겨질 수 있으므로 고를 수 있음
+       — 2타임 예약은 두 칸 모두 고를 수 있고 같은 블록에서 붙어 있어야 함
+       — 같은 날 다른 예약이 있으면 합쳐서 '붙여서 최대 2타임(연속)' 이어야 함 */
+    function rescheduleCandidates(day, b) {
+      var slots = (day && day.slots) || [];
+      var dur = num(b.duration) === 2 ? 2 : 1;
+      var ownStart = toMin(b.start), ownEnd = toMin(b.end);
+      var other = otherTimesSameDay(b);
+
+      function usable(s) {
+        if (!s) return false;
+        if (s.s === 'open') return true;
+        if (s.s === 'booked') {
+          var m = toMin(s.t);
+          return m >= ownStart && m < ownEnd;
+        }
+        return false;
+      }
+      function combinedOk(newTimes) {
+        var all = other.concat(newTimes).slice();
+        var uniq = [];
+        for (var i = 0; i < all.length; i++) if (uniq.indexOf(all[i]) < 0) uniq.push(all[i]);
+        uniq.sort();
+        if (uniq.length > 2) return false;
+        if (uniq.length === 2) {
+          if (toMin(uniq[1]) !== toMin(uniq[0]) + SLOT) return false;
+          var i0 = -1;
+          for (var j = 0; j < slots.length; j++) if (slots[j].t === uniq[0]) i0 = j;
+          if (i0 < 0 || !slots[i0 + 1] || slots[i0 + 1].t !== uniq[1] || slots[i0 + 1].b !== slots[i0].b) return false;
+        }
+        return true;
+      }
+
+      var out = [];
+      for (var k = 0; k < slots.length; k++) {
+        var s = slots[k];
+        if (!usable(s)) continue;
+        if (s.t === b.start) continue;
+        var times = [s.t];
+        if (dur === 2) {
+          var n = slots[k + 1];
+          if (!n || n.t !== addMin(s.t, SLOT) || n.b !== s.b || !usable(n)) continue;
+          times.push(n.t);
+        }
+        if (!combinedOk(times)) continue;
+        out.push({ t: s.t, times: times, end: addMin(times[times.length - 1], SLOT) });
+      }
+      return out;
+    }
+
+    function setMyQueryVisible(on) {
+      var q = $('myQuery');
+      if (q) q.style.display = on ? '' : 'none';
+    }
+
+    function openReschedule(key) {
+      var b = findMyBooking(key);
+      if (!b) return;
+      if (!canReschedule(b)) {
+        toast('이미 시작한 수업은 시간을 변경할 수 없습니다.');
+        return;
+      }
+      state.myNotice = '';
+      state.rs = { key: key, booking: b, loading: true, error: '', candidates: null, picked: '' };
+      setMyQueryVisible(false);
+      $('myResult').innerHTML = renderMyResult();
+      var sheetEl = $('mySheet');
+      if (sheetEl) sheetEl.scrollTop = 0;
+
+      LessonCore.Backend.getSchedule(b.date).then(function (res) {
+        if (!state.rs || state.rs.booking !== b) return;
+        state.rs.loading = false;
+        if (!res || !res.ok) {
+          state.rs.error = (res && res.message) || '시간표를 불러오지 못했습니다.';
+          $('myResult').innerHTML = renderMyResult();
+          return;
+        }
+        var dayIdx = -1;
+        for (var i = 0; i < res.days.length; i++) if (res.days[i].date === b.date) dayIdx = i;
+        var day = dayIdx >= 0 && res.grid[b.pro] ? res.grid[b.pro][dayIdx] : null;
+        if (!day) {
+          state.rs.error = '이 날짜의 시간표를 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.';
+          $('myResult').innerHTML = renderMyResult();
+          return;
+        }
+        state.rs.candidates = rescheduleCandidates(day, b);
+        $('myResult').innerHTML = renderMyResult();
+      }).catch(function (err) {
+        if (!state.rs || state.rs.booking !== b) return;
+        state.rs.loading = false;
+        state.rs.error = '통신 오류: ' + ((err && err.message) || err);
+        $('myResult').innerHTML = renderMyResult();
+      });
+    }
+
+    function renderReschedulePanel() {
+      var rs = state.rs, b = rs.booking;
+      var dur = num(b.duration) === 2 ? 2 : 1;
+      var head = '<p class="sheet-kicker">시간 변경</p>'
+        + '<h2 class="sheet-title">' + esc(b.dateLabel) + ' (' + esc(b.dow) + ') 시간 변경</h2>'
+        + '<div class="summary">'
+        + summaryRow('담당 프로', b.period + ' · ' + b.proName + ' 프로')
+        + summaryRow('날짜', b.dateLabel + ' (' + b.dow + ')')
+        + summaryRow('현재 시간', b.start + ' ~ ' + b.end)
+        + summaryRow('수업 길이', durationText(b.duration))
+        + '</div>'
+        + '<p class="rs-note">같은 날짜 내 빈 시간으로만 변경 가능 (다른 날짜 변경 불가)</p>';
+
+      if (rs.loading) {
+        return head + '<div class="loading"><div class="spinner"></div>빈 시간을 확인하는 중…</div>'
+          + '<button type="button" class="btn-ghost" data-rs-back="1">돌아가기</button>';
+      }
+      if (rs.error) {
+        return head + '<div class="empty" style="padding:22px 6px">' + esc(rs.error) + '</div>'
+          + '<button type="button" class="btn-ghost" data-rs-back="1">돌아가기</button>';
+      }
+      var list = rs.candidates || [];
+      if (!list.length) {
+        return head + '<div class="empty" style="padding:20px 6px"><b>변경할 수 있는 빈 시간이 없습니다</b>'
+          + '이 날 ' + esc(b.proName) + ' 프로에 비어 있는 시간이 없습니다. 다른 날짜는 변경할 수 없습니다.</div>'
+          + '<button type="button" class="btn-ghost" data-rs-back="1">돌아가기</button>';
+      }
+      var grid = '';
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i];
+        var on = rs.picked === c.t;
+        grid += '<button type="button" class="rs-slot' + (on ? ' is-on' : '') + '" data-rs-pick="' + esc(c.t) + '"'
+          + ' aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(c.t)
+          + '<span>' + (dur === 2 ? '~ ' + esc(c.end) : '20분') + '</span></button>';
+      }
+      var okLabel = rs.picked
+        ? esc(rs.picked) + ' ~ ' + esc(addMin(rs.picked, SLOT * dur)) + '으로 변경'
+        : '시간을 선택하세요';
+      return head
+        + '<p class="rs-legend">변경할 시간을 선택하세요. · ' + esc(b.proName) + ' 프로 · ' + esc(durationText(b.duration)) + '</p>'
+        + '<div class="rs-grid">' + grid + '</div>'
+        + '<button type="button" class="btn-primary" id="rsSubmit"' + (rs.picked ? '' : ' disabled') + '>' + okLabel + '</button>'
+        + '<button type="button" class="btn-ghost" data-rs-back="1">돌아가기</button>';
+    }
+
+    function pickReschedule(t) {
+      if (!state.rs) return;
+      state.rs.picked = t;
+      $('myResult').innerHTML = renderMyResult();
+    }
+
+    function confirmReschedule() {
+      var rs = state.rs;
+      if (!rs || !rs.picked) return;
+      var b = rs.booking;
+      var btn = $('rsSubmit');
+      if (btn) { btn.disabled = true; btn.textContent = '변경하는 중…'; }
+      callServer('rescheduleLesson', {
+        id: b.id,
+        name: state.myQuery ? state.myQuery.name : '',
+        phone: state.myQuery ? state.myQuery.last4 : '',
+        newTime: rs.picked
+      }, function (res) {
+        if (!res || !res.ok) {
+          toast((res && res.message) || '시간 변경에 실패했습니다.');
+          var code = res && res.code;
+          if (code === 'SLOT_TAKEN' || code === 'PAST_SLOT' || code === 'BLOCKED' || code === 'CLOSED_DAY' || code === 'INVALID_DURATION' || code === 'INVALID_TIME') {
+            openReschedule(rs.key);
+          } else if ($('rsSubmit')) {
+            $('rsSubmit').disabled = false;
+            $('rsSubmit').textContent = rs.picked + ' ~ ' + addMin(rs.picked, SLOT * (num(b.duration) === 2 ? 2 : 1)) + '으로 변경';
+          }
+          return;
+        }
+        state.rs = null;
+        state.myNotice = res.message || '예약 시간이 변경되었습니다.';
+        setMyQueryVisible(true);
+        toast(state.myNotice);
+        lookupMy(true);
+        loadWeek(state.data ? state.data.week.start : '');
+        var se = $('mySheet');
+        if (se) se.scrollTop = 0;
+      }, function (err) {
+        toast('통신 오류: ' + ((err && err.message) || err));
+        if ($('rsSubmit')) { $('rsSubmit').disabled = false; $('rsSubmit').textContent = rs.picked + '으로 변경'; }
       });
     }
 
@@ -1108,6 +1368,12 @@
           lookupMy: lookupMy,
           askCancel: askCancel,
           cancelNow: cancelNow,
+          canReschedule: canReschedule,
+          rescheduleCandidates: rescheduleCandidates,
+          openReschedule: openReschedule,
+          renderReschedulePanel: renderReschedulePanel,
+          pickReschedule: pickReschedule,
+          confirmReschedule: confirmReschedule,
           closeSheets: closeSheets
         }
       };
