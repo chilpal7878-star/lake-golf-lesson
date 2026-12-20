@@ -54,8 +54,8 @@
     .notice .dot{width:6px;height:6px;border-radius:50%;background:#C79A2E;flex:none;}
 
     /* ── 프로 탭 ── */
-    .pro-tabs{display:flex;gap:8px;margin-bottom:10px;}
-    .pro-tab{flex:1;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:16px;padding:11px 12px;
+    .pro-tabs{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;}
+    .pro-tab{flex:1 1 120px;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:16px;padding:11px 12px;
       display:flex;flex-direction:column;gap:1px;box-shadow:var(--shadow);transition:background .15s,color .15s,border-color .15s;min-width:0;}
     .pro-tab .pro-period{font-size:11px;font-weight:800;color:var(--green-2);letter-spacing:.02em;}
     .pro-tab .pro-name{font-size:15px;font-weight:800;letter-spacing:-.02em;}
@@ -248,7 +248,7 @@
         <span class="brand-mark">⛳</span>
         <div>
           <h1>골프 레슨 예약</h1>
-          <p>최서인 · 이원 프로 · 20분 단위</p>
+          <p id="brandSub">레슨 예약 · 20분 단위</p>
         </div>
       </div>
       <button type="button" class="ghost-btn" id="btnMy">내 예약</button>
@@ -281,7 +281,7 @@
       시간을 누르면 예약 창이 열립니다. 예약·취소는 이름과 연락처 뒷 4자리로 본인 확인을 합니다.<br>
       한 회원은 두 프로 합산 <b>하루 1회(붙여서 최대 2타임·40분)만 예약 가능</b>합니다.<br>
       붙여서 2타임은 예약 1회로 봅니다. 떨어뜨려 두 번(예: 13:00 한 번 + 14:00 한 번)은 예약할 수 없습니다.<br>
-      공휴일은 최서인 프로의 경우 토요일 시간표(09:00~11:40 · 13:00~16:40)로, 이원 프로는 토요일·공휴일에 12:00~18:40(19:00 종료)으로 운영합니다.<br>
+      공휴일은 각 프로의 <b>토요일 시간표</b>로 운영합니다.<br>
       일요일·월요일은 정기휴무라 기본적으로 예약이 막혀 있고, 프로가 임시로 연 시간만 예약할 수 있습니다.<br>
       정시(:00) 시각은 붉은색으로 표시됩니다.<br>
       회색 <b>예약불가</b> 칸은 프로 사정으로 예약을 받지 않는 시간입니다.
@@ -306,7 +306,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261220b"></script>
+  <script src="app-core.js?v=20261220c"></script>
   <script>
   (function () {
     'use strict';
@@ -492,7 +492,7 @@
           : (open ? '예약 가능 ' + open + '칸' : (day.regularClosed ? '휴무' : '마감'));
         html += '<button type="button" class="pro-tab' + (on ? ' is-on' : '') + '" data-pro="' + esc(p.id) + '"'
           + ' aria-pressed="' + (on ? 'true' : 'false') + '">'
-          + '<span class="pro-period">' + esc(p.period) + '</span>'
+          + (p.period ? '<span class="pro-period">' + esc(p.period) + '</span>' : '')
           + '<span class="pro-name">' + esc(p.name) + ' 프로</span>'
           + '<span class="pro-meta">' + esc(meta) + '</span>'
           + '</button>';
@@ -543,6 +543,12 @@
     /* ────────────────────────── 화면 갱신 ────────────────────────── */
     function renderAll() {
       if (!state.data) return;
+      var subEl = $('brandSub');
+      if (subEl && state.data.pros && state.data.pros.length) {
+        var names = [];
+        for (var pi = 0; pi < state.data.pros.length; pi++) names.push(state.data.pros[pi].name);
+        subEl.textContent = names.join(' · ') + ' 프로 · 20분 단위';
+      }
       $('proTabs').innerHTML = buildProTabs(state.data, state.pro, state.dayIndex);
       $('dayTabs').innerHTML = buildDayTabs(state.data, state.pro, state.dayIndex);
       $('durRow').innerHTML = buildDurToggle(state.duration);
@@ -606,6 +612,12 @@
       }
       var keepDate = (state.data && state.data.days[state.dayIndex]) ? state.data.days[state.dayIndex].date : '';
       state.data = res;
+      if (!res.pros || !res.pros.length) {
+        pendingToday = false;
+        state.error = '등록된 프로가 없습니다. 관리자 화면 [프로 관리]에서 프로를 추가해 주세요.';
+        renderGrid();
+        return;
+      }
       if (!state.pro) state.pro = res.pros[0].id;
       var exists = false;
       for (var i = 0; i < res.pros.length; i++) if (res.pros[i].id === state.pro) exists = true;

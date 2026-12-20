@@ -9,6 +9,7 @@ ANON = re.search(r"var SUPABASE_ANON_KEY = global\.SUPABASE_ANON_KEY \|\| '([^']
 
 PASS = 0
 FAIL = 0
+SKIP = 0
 
 
 def check(name, cond, detail=''):
@@ -19,6 +20,12 @@ def check(name, cond, detail=''):
     else:
         FAIL += 1
         print('  FAIL', name, detail)
+
+
+def skip(name, detail=''):
+    global SKIP
+    SKIP += 1
+    print('  SKIP', name, detail)
 
 
 def rpc(name, args):
@@ -46,6 +53,22 @@ def book(pro, date, time, duration, name, last4):
     return rpc('book_lesson', {'p_payload': {'pro': pro, 'date': date, 'time': time,
                                              'duration': duration, 'name': name, 'last4': last4}})[1]
 
+
+print('== 0. baseline snapshot (keep existing live data untouched) ==')
+st, base_d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
+BASE_CANCELS = base_d.get('cancelsTotal', 0)
+BASE_SAME = base_d.get('cancelsSameDay', 0)
+BASE_MAX_CANCEL_ID = max([int(c.get('row', 0)) for c in base_d.get('cancels', [])] or [0])
+BASE_BYPRO_CHOI_SAME = (base_d.get('cancelsByPro') or {}).get('choi', {}).get('sameDay', 0)
+base_tot = (base_d.get('lessonStats') or {}).get('totals', {})
+BASE_CHOI = base_tot.get('choi', 0)
+BASE_CHOI_CANCEL = base_tot.get('choiCancel', 0)
+BASE_CHOI_TOTAL = base_tot.get('choiTotal', 0)
+base_day20 = next((x for x in (base_d.get('lessonStats') or {}).get('days', []) if x['date'] == '2026-12-20'), {})
+BASE_DAY20_CHOI_CANCEL = base_day20.get('choiCancel', 0)
+BASE_DAY20_CHOI_TOTAL = base_day20.get('choiTotal', 0)
+BASE_BLOCKS = len(base_d.get('blocks', []))
+print('  baseline: cancels', BASE_CANCELS, 'sameDay', BASE_SAME, 'maxCancelId', BASE_MAX_CANCEL_ID, 'choi', BASE_CHOI)
 
 print('== 1. member_week (empty) ==')
 st, w = rpc('member_week', {'p_week_start': ''})
@@ -120,7 +143,8 @@ check('wrong pin -> UNAUTHORIZED', d.get('code') == 'UNAUTHORIZED', str(d)[:160]
 st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': '2026-12-21'})
 check('admin_get_data ok', st == 200 and d.get('ok') and d.get('admin'), str(d)[:200])
 check('admin sees full names', any(b.get('name') == '김철수' and b.get('last4') == '5555' for b in d.get('bookings', [])), str(d.get('bookings'))[:200])
-check('cancels list has 1', d.get('cancelsTotal') == 1 and d['cancels'][0]['sameDay'] is False, str(d.get('cancels'))[:200])
+check('cancels list has 1', d.get('cancelsTotal') == BASE_CANCELS + 1 and d['cancels'][0]['name'] == '테스트회원'
+      and d['cancels'][0]['sameDay'] is False, str(d.get('cancels'))[:200])
 check('lessonStats has days', len(d.get('lessonStats', {}).get('days', [])) >= 1, str(d.get('lessonStats'))[:200])
 
 print('== 12. admin add block / member sees blocked / remove ==')
@@ -136,46 +160,213 @@ blk = [b for b in d.get('blocks', []) if b['date'] == '2026-12-23'][0]
 r = rpc('admin_remove_block', {'p_pin': '1004', 'p_payload': {'row': blk['id'], 'date': '2026-12-23'}})[1]
 check('remove block ok', r.get('ok'), str(r)[:200])
 
-print('== 13. admin open regular-closed slot (today Sun 2026-12-20 choi 16:00) ==')
-r = rpc('admin_add_block', {'p_pin': '1004', 'p_payload': {'date': '2026-12-20', 'pro': 'choi', 'open': True,
-                                                             'allDay': False, 'start': '16:00', 'end': '16:00', 'reason': '보강'}})[1]
+print('== 13. admin open regular-closed slot (next future closed day: Sun/Mon) ==')
+from datetime import date as _date, timedelta as _timedelta
+st, w0 = rpc('member_week', {'p_week_start': ''})
+TODAY = w0['today']
+NOW_KEY = w0['now']
+_choi = w0['pros'][0]
+_d = _date.fromisoformat(TODAY) + _timedelta(days=1)
+while _d.weekday() not in (0, 6):
+    _d += _timedelta(days=1)
+OPEN_DATE = _d.isoformat()
+OPEN_TIME = _choi['saturday_blocks'][0]['from_t'] if _d.weekday() == 6 else _choi['weekday_blocks'][0]['from_t']
+OPEN_BLOCKS = []
+r = rpc('admin_add_block', {'p_pin': '1004', 'p_payload': {'date': OPEN_DATE, 'pro': 'choi', 'open': True,
+                                                             'allDay': False, 'start': OPEN_TIME, 'end': OPEN_TIME, 'reason': '보강'}})[1]
 check('open slot ok', r.get('ok') and '임시오픈' in r.get('block', {}).get('sheetReason', ''), str(r)[:200])
-st, w = rpc('member_week', {'p_week_start': ''})
-check('open block in member_week', any(b['date'] == '2026-12-20' for b in w.get('blocks', [])), str(w.get('blocks'))[:200])
-r = book('choi', '2026-12-20', '16:00', 1, '박영희', '7777')
+if r.get('block', {}).get('id') is not None:
+    OPEN_BLOCKS.append(r['block']['id'])
+st, w = rpc('member_week', {'p_week_start': OPEN_DATE})
+check('open block in member_week', any(b['date'] == OPEN_DATE and b['pro_id'] == 'choi' for b in w.get('blocks', [])), str(w.get('blocks'))[:200])
+r = book('choi', OPEN_DATE, OPEN_TIME, 1, '박영희', '7777')
 check('member books opened regular-closed slot', r.get('ok'), str(r)[:200])
 
-print('== 14. same-day cancel -> 당일취소 + lessonStats ==')
-r = rpc('cancel_lesson', {'p_payload': {'pro': 'choi', 'date': '2026-12-20', 'time': '16:00',
+print('== 14. cancel + lessonStats (same-day only when a future slot today exists) ==')
+r = rpc('cancel_lesson', {'p_payload': {'pro': 'choi', 'date': OPEN_DATE, 'time': OPEN_TIME,
                                          'name': '박영희', 'last4': '7777'}})[1]
-check('sameDay cancel', r.get('ok') and r.get('sameDay') is True, str(r)[:200])
-st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
-ls = d.get('lessonStats', {})
-day20 = [x for x in ls.get('days', []) if x['date'] == '2026-12-20']
-check('stats: today choiCancel=1, choiTotal=1', bool(day20) and day20[0]['choiCancel'] == 1 and day20[0]['choiTotal'] == 1, str(day20)[:200])
-check('stats months/totals', ls.get('totals', {}).get('choiCancel') == 1 and ls.get('totals', {}).get('choi') >= 1, str(ls.get('totals'))[:200])
-check('cancels: 2 total, 1 sameDay', d.get('cancelsTotal') == 2 and d.get('cancelsSameDay') == 1, f"{d.get('cancelsTotal')}/{d.get('cancelsSameDay')}")
-check('cancelsByPro.choi', d.get('cancelsByPro', {}).get('choi', {}).get('sameDay') == 1, str(d.get('cancelsByPro'))[:200])
+check('future cancel ok (sameDay false)', r.get('ok') and r.get('sameDay') is False, str(r)[:200])
+check('cancel duration 1', r.get('cancelled', {}).get('duration') == 1, str(r)[:200])
+EXPECTED_CANCELS = BASE_CANCELS + 2
+# 열어 둔 시험용 자리를 닫아 두고(다음 절차의 정기휴무 대리예약 메시지 확인용)
+if OPEN_BLOCKS:
+    rpc('admin_remove_block', {'p_pin': '1004', 'p_payload': {'row': OPEN_BLOCKS.pop(), 'date': OPEN_DATE}})
 
-print('== 15. admin proxy booking on regular-closed day (Mon 2026-12-21 choi 07:00) ==')
-r = rpc('admin_book_lesson', {'p_pin': '1004', 'p_payload': {'pro': 'choi', 'date': '2026-12-21', 'time': '07:00',
+def _today_future_slot():
+    blocks = _choi['weekday_blocks'] if _date.fromisoformat(TODAY).weekday() in (0, 1, 2, 3, 4) else _choi['saturday_blocks']
+    for b in blocks:
+        hh, mm = int(b['from_t'][:2]), int(b['from_t'][3:5])
+        while True:
+            t = f'{hh:02d}:{mm:02d}'
+            if t > b['to_t']:
+                break
+            if (TODAY + ' ' + t) > NOW_KEY:
+                return t
+            mm += 20
+            if mm >= 60:
+                hh += 1
+                mm -= 60
+    return ''
+
+TODAY_SLOT = _today_future_slot()
+SAME_DAY_DONE = False
+if TODAY_SLOT:
+    r = rpc('admin_add_block', {'p_pin': '1004', 'p_payload': {'date': TODAY, 'pro': 'choi', 'open': True,
+                                                                 'allDay': False, 'start': TODAY_SLOT, 'end': TODAY_SLOT, 'reason': '보강'}})[1]
+    if r.get('ok') and r.get('block', {}).get('id') is not None:
+        OPEN_BLOCKS.append(r['block']['id'])
+    rb = book('choi', TODAY, TODAY_SLOT, 1, '박영희', '7777') if r.get('ok') else {'ok': False}
+    if rb.get('ok'):
+        rc = rpc('cancel_lesson', {'p_payload': {'pro': 'choi', 'date': TODAY, 'time': TODAY_SLOT,
+                                                  'name': '박영희', 'last4': '7777'}})[1]
+        check('sameDay cancel', rc.get('ok') and rc.get('sameDay') is True, str(rc)[:200])
+        EXPECTED_CANCELS += 1
+        SAME_DAY_DONE = True
+        st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
+        ls = d.get('lessonStats', {})
+        day_t = [x for x in ls.get('days', []) if x['date'] == TODAY]
+        check('stats: today choiCancel +1, choiTotal +1', bool(day_t) and day_t[0]['choiCancel'] >= 1 and day_t[0]['choiTotal'] >= 1, str(day_t)[:200])
+        check('stats totals: choiCancel +1, choi >= base+1', ls.get('totals', {}).get('choiCancel') == BASE_CHOI_CANCEL + 1
+              and ls.get('totals', {}).get('choi') >= BASE_CHOI + 1, str(ls.get('totals'))[:200])
+        check('cancels: delta +2, sameDay +1', d.get('cancelsTotal') == EXPECTED_CANCELS and d.get('cancelsSameDay') == BASE_SAME + 1,
+              f"{d.get('cancelsTotal')}/{d.get('cancelsSameDay')}")
+        check('cancelsByPro.choi sameDay +1', d.get('cancelsByPro', {}).get('choi', {}).get('sameDay') == BASE_BYPRO_CHOI_SAME + 1,
+              str(d.get('cancelsByPro'))[:200])
+if not SAME_DAY_DONE:
+    skip('same-day cancel stats check', '(after operating hours: no future slot left today)')
+    st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
+    ls = d.get('lessonStats', {})
+    check('pre-cancel not counted as same-day cancel', ls.get('totals', {}).get('choiCancel') == BASE_CHOI_CANCEL
+          and ls.get('totals', {}).get('choi') >= BASE_CHOI + 1, str(ls.get('totals'))[:200])
+    check('cancels: delta +1, sameDay +0', d.get('cancelsTotal') == EXPECTED_CANCELS and d.get('cancelsSameDay') == BASE_SAME,
+          f"{d.get('cancelsTotal')}/{d.get('cancelsSameDay')}")
+    check('day stats have no same-day cancel on open date', all(x.get('choiCancel', 0) == 0 for x in ls.get('days', []) if x['date'] == OPEN_DATE),
+          str(ls.get('days'))[:150])
+
+print(f'== 15. admin proxy booking on regular-closed day ({OPEN_DATE} choi {OPEN_TIME}) ==')
+r = rpc('admin_book_lesson', {'p_pin': '1004', 'p_payload': {'pro': 'choi', 'date': OPEN_DATE, 'time': OPEN_TIME,
                                                             'duration': 2, 'name': '정하늘', 'last4': ''}})[1]
 check('proxy book ok + reg note', r.get('ok') and '정기휴무' in r.get('message', '') and r.get('booked', {}).get('last4') == '0000', str(r)[:300])
-st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': '2026-12-21'})
-mon = [b for b in d.get('bookings', []) if b['date'] == '2026-12-21' and b['name'] == '정하늘']
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': OPEN_DATE})
+mon = [b for b in d.get('bookings', []) if b['date'] == OPEN_DATE and b['name'] == '정하늘']
 check('proxy rows 2 with last4 0000', len(mon) == 2 and mon[0]['last4'] == '0000', str(mon)[:200])
 
 print('== 16. admin cancel ==')
-r = rpc('admin_cancel_lesson', {'p_pin': '1004', 'p_payload': {'pro': 'choi', 'date': '2026-12-21', 'time': '07:00'}})[1]
+r = rpc('admin_cancel_lesson', {'p_pin': '1004', 'p_payload': {'pro': 'choi', 'date': OPEN_DATE, 'time': OPEN_TIME}})[1]
 check('admin cancel ok (2 slots)', r.get('ok') and r.get('cancelled', {}).get('duration') == 2, str(r)[:200])
-st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': '2026-12-21'})
-check('cancelsTotal 3 now', d.get('cancelsTotal') == 3, str(d.get('cancelsTotal')))
+EXPECTED_CANCELS += 1
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': OPEN_DATE})
+check('cancelsTotal +3 of baseline (plus same-day if tested)', d.get('cancelsTotal') == EXPECTED_CANCELS, str(d.get('cancelsTotal')))
 
 print('== 17. RLS: anon cannot read tables directly ==')
-for t in ('bookings', 'cancellations', 'blocked_slots', 'admin_config'):
+for t in ('bookings', 'cancellations', 'blocked_slots', 'admin_config', 'pros'):
     st, body = rest_get(t)
     check(f'{t} direct read blocked/empty', st >= 400 or body.strip() in ('[]', '{}'), f'{st} {body[:120]}')
 
+print('== 18. 프로 관리 (public.pros · admin_save_pro · admin_delete_pro) ==')
+st, w = rpc('member_week', {'p_week_start': ''})
+mp = w.get('pros', [])
+check('member_week pros: choi/won active only', [p['id'] for p in mp] == ['choi', 'won'], str([p['id'] for p in mp])[:200])
+check('choi 오전 · blocks unchanged', mp[0]['name'] == '최서인' and mp[0]['badge'] == '오전'
+      and [(b['from_t'], b['to_t']) for b in mp[0]['weekday_blocks']] == [('07:00', '10:40'), ('12:00', '14:40'), ('18:00', '21:40')]
+      and [(b['from_t'], b['to_t']) for b in mp[0]['saturday_blocks']] == [('09:00', '11:40'), ('13:00', '16:40')], str(mp[0])[:300])
+check('won 오후 · blocks unchanged', mp[1]['name'] == '이원' and mp[1]['badge'] == '오후'
+      and [(b['from_t'], b['to_t']) for b in mp[1]['weekday_blocks']] == [('15:00', '22:40')]
+      and [(b['from_t'], b['to_t']) for b in mp[1]['saturday_blocks']] == [('12:00', '18:40')], str(mp[1])[:300])
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
+ap = d.get('pros', [])
+check('admin_get_data returns all pros with active flag + counts', [p['id'] for p in ap] == ['choi', 'won']
+      and all('active' in p and 'bookingCount' in p and 'cancelCount' in p for p in ap), str(ap)[:200])
+
+wb = [{'label': '오전', 'from_t': '08:00', 'to_t': '09:40'}]
+sb = [{'label': '오후', 'from_t': '10:00', 'to_t': '11:40'}]
+r = rpc('admin_save_pro', {'p_pin': '0000', 'p_id': '', 'p_name': '테스트프로', 'p_badge': '종일',
+                            'p_active': True, 'p_sort_order': 9, 'p_weekday_blocks': wb, 'p_saturday_blocks': sb})[1]
+check('admin_save_pro wrong PIN -> UNAUTHORIZED', r.get('code') == 'UNAUTHORIZED', str(r)[:160])
+st, w = rpc('member_week', {'p_week_start': ''})
+check('wrong PIN did not create pro', all(p['name'] != '테스트프로' for p in w.get('pros', [])), str(w.get('pros'))[:200])
+
+r = rpc('admin_save_pro', {'p_pin': '1004', 'p_id': '', 'p_name': '테스트프로', 'p_badge': '종일',
+                            'p_active': True, 'p_sort_order': 9, 'p_weekday_blocks': wb, 'p_saturday_blocks': sb})[1]
+check('admin_save_pro (1004) creates pro', r.get('ok') and r.get('created') and r.get('pro', {}).get('id', '').startswith('pro_'), str(r)[:200])
+pid = r.get('pro', {}).get('id', '')
+r = rpc('admin_save_pro', {'p_pin': '1004', 'p_id': '', 'p_name': '테스트프로2', 'p_badge': '종일', 'p_active': True,
+                            'p_sort_order': 9, 'p_weekday_blocks': [{'label': '오전', 'from_t': '08:00', 'to_t': '09:10'}],
+                            'p_saturday_blocks': []})[1]
+check('admin_save_pro rejects non-20min blocks', r.get('code') == 'INVALID_BLOCKS', str(r)[:160])
+
+st, w = rpc('member_week', {'p_week_start': ''})
+ids = [p['id'] for p in w.get('pros', [])]
+check('new pro appears in member_week pros', ids == ['choi', 'won', pid], str(ids))
+
+r = book(pid, '2026-12-23', '08:00', 1, '테스트회원', '1234')
+check('member can book new pro slot', r.get('ok') and r.get('booked', {}).get('proName') == '테스트프로'
+      and r.get('booked', {}).get('period') == '종일', str(r)[:240])
+r = book(pid, '2026-12-23', '07:20', 1, '김철수', '5555')
+check('new pro slot outside blocks -> INVALID_TIME', r.get('code') == 'INVALID_TIME', str(r)[:200])
+r = rpc('admin_book_lesson', {'p_pin': '1004', 'p_payload': {'pro': pid, 'date': '2026-12-24', 'time': '08:00',
+                                                            'duration': 1, 'name': '정하늘', 'last4': ''}})[1]
+check('admin_book_lesson works on new pro', r.get('ok') and r.get('booked', {}).get('proName') == '테스트프로', str(r)[:200])
+r = rpc('admin_cancel_lesson', {'p_pin': '1004', 'p_payload': {'pro': pid, 'date': '2026-12-24', 'time': '08:00'}})[1]
+check('admin_cancel_lesson works on new pro', r.get('ok'), str(r)[:200])
+r = rpc('cancel_lesson', {'p_payload': {'pro': pid, 'date': '2026-12-23', 'time': '08:00',
+                                         'name': '테스트회원', 'last4': '1234'}})[1]
+check('member cancels new-pro booking', r.get('ok') and r.get('cancelled', {}).get('proName') == '테스트프로', str(r)[:200])
+
+wb2 = [{'label': '오전', 'from_t': '08:00', 'to_t': '08:40'}]
+r = rpc('admin_save_pro', {'p_pin': '1004', 'p_id': pid, 'p_name': '테스트프로', 'p_badge': '오전',
+                            'p_active': True, 'p_sort_order': 9, 'p_weekday_blocks': wb2, 'p_saturday_blocks': sb})[1]
+check('admin_save_pro updates existing pro', r.get('ok') and r.get('created') is False and r.get('pro', {}).get('badge') == '오전', str(r)[:200])
+
+r = rpc('admin_save_pro', {'p_pin': '1004', 'p_id': pid, 'p_name': '테스트프로', 'p_badge': '오전',
+                            'p_active': False, 'p_sort_order': 9, 'p_weekday_blocks': wb2, 'p_saturday_blocks': sb})[1]
+check('admin_save_pro hides pro (active=false)', r.get('ok') and r.get('pro', {}).get('active') is False, str(r)[:200])
+st, w = rpc('member_week', {'p_week_start': ''})
+check('hidden pro not in member_week pros', all(p['id'] != pid for p in w.get('pros', [])), str([p['id'] for p in w.get('pros', [])]))
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
+hp = [p for p in d.get('pros', []) if p['id'] == pid]
+check('admin_get_data still includes hidden pro with active=false', len(hp) == 1 and hp[0]['active'] is False, str(hp)[:200])
+r = book(pid, '2026-12-24', '08:00', 1, '박영희', '7777')
+check('booking hidden pro -> INVALID_PRO', r.get('code') == 'INVALID_PRO', str(r)[:200])
+
+r = rpc('admin_save_pro', {'p_pin': '1004', 'p_id': pid, 'p_name': '테스트프로', 'p_badge': '오전',
+                            'p_active': True, 'p_sort_order': 9, 'p_weekday_blocks': wb2, 'p_saturday_blocks': sb})[1]
+check('admin_save_pro shows pro again', r.get('ok') and r.get('pro', {}).get('active') is True, str(r)[:160])
+
+r = rpc('admin_delete_pro', {'p_pin': '0000', 'p_id': pid})[1]
+check('admin_delete_pro wrong PIN -> UNAUTHORIZED', r.get('code') == 'UNAUTHORIZED', str(r)[:160])
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
+check('pro still exists after wrong-PIN delete', any(p['id'] == pid for p in d.get('pros', [])), str([p['id'] for p in d.get('pros', [])]))
+r = rpc('admin_delete_pro', {'p_pin': '1004', 'p_id': pid})[1]
+check('admin_delete_pro (1004) deletes pro', r.get('ok') and r.get('deleted', {}).get('id') == pid, str(r)[:200])
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
+check('pro gone after delete; choi/won remain', [p['id'] for p in d.get('pros', [])] == ['choi', 'won'], str([p['id'] for p in d.get('pros', [])]))
+st, w = rpc('member_week', {'p_week_start': ''})
+check('member_week pros back to choi/won', [p['id'] for p in w.get('pros', [])] == ['choi', 'won'], str([p['id'] for p in w.get('pros', [])]))
+
+print('== 19. cleanup — leave the DB as found (only baseline data) ==')
+# cancel the leftover 김철수 booking (2026-12-22 13:00) so no test booking remains
+rpc('admin_cancel_lesson', {'p_pin': '1004', 'p_payload': {'pro': 'choi', 'date': '2026-12-22', 'time': '13:00'}})
+# delete every cancellation created by this run (row id > baseline max id)
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
+removed = 0
+for c in d.get('cancels', []):
+    if int(c.get('row', 0)) > BASE_MAX_CANCEL_ID:
+        rr = rpc('admin_delete_cancellation', {'p_pin': '1004', 'p_id': c['row']})[1]
+        if isinstance(rr, dict) and rr.get('ok'):
+            removed += 1
+check('cleanup: test cancellations deleted', removed >= 4, removed)
+if OPEN_BLOCKS:
+    for _bid in OPEN_BLOCKS:
+        rpc('admin_remove_block', {'p_pin': '1004', 'p_payload': {'row': _bid, 'date': TODAY}})
+        rpc('admin_remove_block', {'p_pin': '1004', 'p_payload': {'row': _bid, 'date': OPEN_DATE}})
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
+check('cleanup: cancels back to baseline', d.get('cancelsTotal') == BASE_CANCELS, d.get('cancelsTotal'))
+st, dw = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': '2026-12-21'})
+check('cleanup: no test bookings left', all(b.get('name') not in ('김철수', '테스트회원', '정하늘', '박영희') for b in dw.get('bookings', [])), str(dw.get('bookings'))[:200])
+check('cleanup: blocks back to baseline', len(d.get('blocks', [])) == BASE_BLOCKS, str(d.get('blocks'))[:200])
+check('cleanup: pros are choi/won', [p['id'] for p in d.get('pros', [])] == ['choi', 'won'], str([p['id'] for p in d.get('pros', [])]))
+
 print()
-print(f'RESULT: {PASS} passed, {FAIL} failed')
+print(f'RESULT: {PASS} passed, {FAIL} failed, {SKIP} skipped')
 sys.exit(1 if FAIL else 0)

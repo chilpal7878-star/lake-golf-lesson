@@ -109,6 +109,68 @@
   };
   var PRO_ORDER = ['choi', 'won'];
 
+  /* 프로 목록은 DB(public.pros)에서 내려오는 raw.pros 를 씁니다.
+     응답에 pros 가 없을 때(오프라인·목)만 위 기본 PRO_SCHEDULES 로 대신합니다. */
+  var prosRegistry_ = {};
+  var prosOrder_ = [];
+
+  function normalizeProBlocks_(arr) {
+    var out = [];
+    for (var i = 0; i < (arr || []).length; i++) {
+      var b = arr[i] || {};
+      var from = normTime_(b.from_t != null ? b.from_t : b.from);
+      var to = normTime_(b.to_t != null ? b.to_t : b.to);
+      if (!from || !to || to < from) continue;
+      out.push({ label: String(b.label == null ? '' : b.label).trim(), from: from, to: to });
+    }
+    return out;
+  }
+
+  function applyPros_(rawPros) {
+    var reg = {}, order = [];
+    if (rawPros && rawPros.length) {
+      for (var i = 0; i < rawPros.length; i++) {
+        var p = rawPros[i] || {};
+        var id = String(p.id == null ? '' : p.id).trim();
+        if (!id) continue;
+        var badge = String(p.badge != null ? p.badge : (p.period != null ? p.period : '')).trim();
+        reg[id] = {
+          id: id,
+          name: String(p.name == null ? '' : p.name).trim(),
+          period: badge,
+          badge: badge,
+          active: p.active === undefined ? true : !!p.active,
+          sort_order: p.sort_order === undefined ? (i + 1) : Number(p.sort_order),
+          bookingCount: p.bookingCount === undefined ? 0 : Number(p.bookingCount),
+          cancelCount: p.cancelCount === undefined ? 0 : Number(p.cancelCount),
+          weekday: normalizeProBlocks_(p.weekday_blocks || p.weekday),
+          saturday: normalizeProBlocks_(p.saturday_blocks || p.saturday),
+          holiday: p.holiday || 'saturday'
+        };
+        order.push(id);
+      }
+    }
+    if (!order.length) {
+      for (var j = 0; j < PRO_ORDER.length; j++) {
+        var pid = PRO_ORDER[j];
+        var pr = PRO_SCHEDULES[pid];
+        reg[pid] = {
+          id: pid, name: pr.name, period: pr.period, badge: pr.period,
+          active: true, sort_order: j + 1, bookingCount: 0, cancelCount: 0,
+          weekday: pr.weekday, saturday: pr.saturday, holiday: pr.holiday
+        };
+        order.push(pid);
+      }
+    }
+    prosRegistry_ = reg;
+    prosOrder_ = order;
+  }
+  applyPros_(null);
+
+  function proInfo_(id) {
+    return prosRegistry_[id] || PRO_SCHEDULES[id] || null;
+  }
+
   /* ────────────────────────── 날짜 · 시간 도우미 ────────────────────────── */
   function pad2_(n) { return (Number(n) < 10 ? '0' : '') + Number(n); }
 
@@ -220,7 +282,8 @@
   /* ────────────────────────── 시간표 계산 ────────────────────────── */
   function dayTypeFor_(proId, date) {
     var dow = dowOf_(date);
-    var pro = PRO_SCHEDULES[proId];
+    var pro = proInfo_(proId);
+    if (!pro) return 'closed';
     if (isHoliday_(date)) {
       if (pro.holiday === 'closed') return 'closed';
       if (pro.holiday === 'weekday') return 'weekday';
@@ -233,7 +296,8 @@
 
   function blocksFor_(proId, type) {
     if (type === 'closed') return [];
-    return PRO_SCHEDULES[proId][type] || [];
+    var pro = proInfo_(proId);
+    return (pro && pro[type]) || [];
   }
 
   function slotsForType_(proId, type) {
@@ -289,7 +353,7 @@
       var end = normTime_(b.end);
       var reason = String(b.reason == null ? '' : b.reason).trim();
       var open = isOpenReason_(reason);
-      var proLabel = proId ? (PRO_SCHEDULES[proId] ? PRO_SCHEDULES[proId].name : '알 수 없음') : '전체';
+      var proLabel = proId ? (proInfo_(proId) ? proInfo_(proId).name : '알 수 없음') : '전체';
       var timeLabel = allDay ? '종일'
         : (start + (end ? (end === start ? ' 한 칸' : ' ~ ' + end) : ' ~ 종일'));
       out.push({
@@ -441,6 +505,7 @@
 
   /** RPC 응답(raw) → Code.gs getSchedule() 와 똑같은 모양의 시간표 데이터 */
   function buildSchedule(weekStartDate, raw) {
+    applyPros_(raw.pros);
     var today = raw.today;
     var nowKey = raw.now;
     var rows = [];
@@ -468,8 +533,8 @@
     });
 
     var grid = {};
-    for (var p = 0; p < PRO_ORDER.length; p++) {
-      var pid = PRO_ORDER[p];
+    for (var p = 0; p < prosOrder_.length; p++) {
+      var pid = prosOrder_[p];
       grid[pid] = days.map(function (d) { return buildDayGrid_(pid, d.date, occ, nowKey, blocks); });
     }
 
@@ -488,13 +553,17 @@
         next: index < SETTINGS.MAX_WEEKS_AHEAD ? addDays_(start, 7) : ''
       },
       days: dayMeta,
-      pros: PRO_ORDER.map(function (pid2) {
-        var pr = PRO_SCHEDULES[pid2];
+      pros: prosOrder_.map(function (pid2) {
+        var pr = prosRegistry_[pid2];
         return {
-          id: pid2, name: pr.name, period: pr.period,
-          label: pr.period + ' · ' + pr.name + ' 프로',
+          id: pid2, name: pr.name, period: pr.period, badge: pr.badge,
+          active: pr.active, sortOrder: pr.sort_order,
+          bookingCount: pr.bookingCount, cancelCount: pr.cancelCount,
+          label: (pr.period ? pr.period + ' · ' : '') + pr.name + ' 프로',
           weekdaySlots: slotsForType_(pid2, 'weekday').length,
-          saturdaySlots: slotsForType_(pid2, 'saturday').length
+          saturdaySlots: slotsForType_(pid2, 'saturday').length,
+          weekdayBlocks: pr.weekday.map(function (x) { return { label: x.label, from: x.from, to: x.to }; }),
+          saturdayBlocks: pr.saturday.map(function (x) { return { label: x.label, from: x.from, to: x.to }; })
         };
       }),
       grid: grid,
@@ -598,7 +667,21 @@
     adminCancelLesson: function (pin, payload) { return rpc('admin_cancel_lesson', { p_pin: pin, p_payload: payload }); },
     adminAddBlock: function (pin, payload) { return rpc('admin_add_block', { p_pin: pin, p_payload: payload }); },
     adminRemoveBlock: function (pin, payload) { return rpc('admin_remove_block', { p_pin: pin, p_payload: payload }); },
-    adminDeleteCancellation: function (pin, id) { return rpc('admin_delete_cancellation', { p_pin: pin, p_id: id }); }
+    adminDeleteCancellation: function (pin, id) { return rpc('admin_delete_cancellation', { p_pin: pin, p_id: id }); },
+    adminSavePro: function (pin, payload) {
+      payload = payload || {};
+      return rpc('admin_save_pro', {
+        p_pin: pin,
+        p_id: payload.id || '',
+        p_name: payload.name || '',
+        p_badge: payload.badge || '',
+        p_active: payload.active !== false,
+        p_sort_order: Number(payload.sort_order) || 0,
+        p_weekday_blocks: payload.weekday_blocks || [],
+        p_saturday_blocks: payload.saturday_blocks || []
+      });
+    },
+    adminDeletePro: function (pin, id) { return rpc('admin_delete_pro', { p_pin: pin, p_id: id }); }
   };
 
   global.LessonCore = {

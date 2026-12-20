@@ -74,8 +74,8 @@
     }
 
     /* ── 프로 / 주 / 요일 ── */
-    .pro-tabs{display:flex;gap:7px;margin:2px 0 8px;}
-    .pro-tab{flex:1;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:14px;padding:9px 11px;
+    .pro-tabs{display:flex;gap:7px;margin:2px 0 8px;flex-wrap:wrap;}
+    .pro-tab{flex:1 1 120px;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:14px;padding:9px 11px;
       display:flex;flex-direction:column;gap:0;box-shadow:var(--shadow);color:var(--ink);min-width:0;}
     .pro-tab .pro-period{font-size:10.5px;font-weight:800;color:var(--green-2);}
     .pro-tab .pro-name{font-size:14px;font-weight:800;letter-spacing:-.02em;}
@@ -170,8 +170,8 @@
     @keyframes spin{to{transform:rotate(360deg)}}
 
     /* ── 취소기록 프로 필터 탭 ── */
-    .cpro-tabs{display:flex;gap:6px;margin:0 0 8px;}
-    .cpro-tab{flex:1;border:1px solid var(--line);background:var(--card);border-radius:11px;padding:8px 4px;
+    .cpro-tabs{display:flex;gap:6px;margin:0 0 8px;flex-wrap:wrap;}
+    .cpro-tab{flex:1 1 84px;border:1px solid var(--line);background:var(--card);border-radius:11px;padding:8px 4px;
       font-size:12.5px;font-weight:800;color:var(--ink-2);box-shadow:var(--shadow);min-width:0;
       overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
     .cpro-tab.is-on{background:var(--green);border-color:var(--green);color:#fff;}
@@ -227,6 +227,25 @@
       padding:6px 11px;font-size:12px;font-weight:800;}
     .link-plain{border:1px solid var(--line);background:#fff;color:var(--ink-2);border-radius:9px;
       padding:6px 11px;font-size:12px;font-weight:800;}
+
+    /* ── 프로 관리 ── */
+    .pro-card-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;}
+    .pro-card-head strong{font-size:14px;font-weight:800;letter-spacing:-.02em;}
+    .pro-blocks{display:flex;flex-direction:column;gap:3px;margin:6px 0 2px;}
+    .pro-block-line{display:flex;align-items:baseline;gap:6px;font-size:11.5px;color:var(--ink-2);font-weight:600;}
+    .pro-block-line .pbl-day{flex:none;width:42px;color:var(--muted);font-weight:800;font-size:10.5px;}
+    .pro-block-line .pbl-label{flex:none;min-width:30px;font-weight:800;color:var(--green);}
+    .pro-block-actions{display:flex;gap:6px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap;}
+    .pro-row{display:flex;align-items:center;gap:3px;margin-bottom:5px;}
+    .pro-row input{height:40px;font-size:13px;padding:0 7px;border:1px solid var(--line);border-radius:10px;font-family:inherit;background:#fff;color:var(--ink);min-width:0;}
+    .pro-row .prow-label{flex:.62;padding:0 5px;font-size:12.5px;}
+    .pro-row .prow-from,.pro-row .prow-to{flex:1.2;padding:0 3px 0 6px;}
+    .pro-row input::-webkit-calendar-picker-indicator{padding:0;margin-left:0;width:13px;height:13px;opacity:.6;}
+    .pro-row .pro-row-del{flex:none;width:34px;height:40px;border:1px solid #F0C9C5;background:#FFF6F5;color:var(--danger);border-radius:10px;font-size:13px;font-weight:800;}
+    .pro-badge-chips{display:flex;gap:5px;margin-top:6px;flex-wrap:wrap;}
+    .pro-badge-chips button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 10px;font-size:11.5px;font-weight:800;color:var(--ink-2);}
+    .pro-badge-chips button:active{background:var(--green-soft);}
+    .pro-add-row{margin-top:4px !important;}
 
     /* ── 입력 ── */
     .field{margin-bottom:9px;}
@@ -333,7 +352,7 @@
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark">⛳</span>
-        <div><h1>관리자</h1><p>최서인 · 이원 프로</p></div>
+        <div><h1>관리자</h1><p id="adminSub">프로 관리</p></div>
       </div>
       <div class="top-actions">
         <button type="button" class="mini-btn export" id="exportBtn" title="전체 예약·취소·차단 내역을 엑셀(CSV)로 내려받기">📥 엑셀 백업</button>
@@ -381,8 +400,6 @@
         <div class="field"><label for="blkPro">담당 프로</label>
           <select id="blkPro">
             <option value="all">전체</option>
-            <option value="choi">최서인</option>
-            <option value="won">이원</option>
           </select>
         </div>
         <label class="check"><input type="checkbox" id="blkAllDay"> 종일 (그날 전부 막기)</label>
@@ -432,12 +449,25 @@
       <div id="cancelList"></div>
     </section>
 
+    <section id="tabPros" hidden>
+      <div class="sec-title"><h2>프로 관리</h2><span id="prosTop"></span></div>
+      <button type="button" class="btn-primary" id="proAddBtn" style="margin-bottom:10px">+ 새 프로 추가</button>
+      <div id="proList"></div>
+      <div class="help-box" aria-label="프로 관리 안내" style="margin-top:12px">
+        <p class="help-box-title"><i>💡</i>프로 관리 안내</p>
+        <div class="help-item"><span class="help-key">추가·수정</span><span class="help-desc">이름·배지·평일/토요일 시간 블록을 바꾸면 회원 화면과 관리자 시간표에 <b>바로</b> 반영됩니다.</span></div>
+        <div class="help-item"><span class="help-key gray">숨김</span><span class="help-desc">회원 화면 탭에서만 빠집니다. 예약·취소 기록과 레슨횟수 통계는 그대로 남습니다.</span></div>
+        <div class="help-item"><span class="help-key gold">삭제</span><span class="help-desc">관리자 비밀번호(4자리)를 확인한 뒤 완전히 지웁니다. 기록을 남기려면 <b>숨김</b>을 쓰세요.</span></div>
+      </div>
+    </section>
+
     <nav class="tabbar" id="tabbar" aria-label="관리자 메뉴">
       <div class="tabbar-inner">
         <button type="button" class="tabbar-btn is-on" id="tabBtnTimetable" data-tab="timetable"><b>▦</b>시간표 관리</button>
         <button type="button" class="tabbar-btn" id="tabBtnBlocks" data-tab="blocks"><b>⊘</b>예약불가 관리</button>
         <button type="button" class="tabbar-btn" id="tabBtnStats" data-tab="stats"><b>∑</b>레슨횟수</button>
         <button type="button" class="tabbar-btn" id="tabBtnCancels" data-tab="cancels"><b>↺</b>취소기록</button>
+        <button type="button" class="tabbar-btn" id="tabBtnPros" data-tab="pros"><b>👤</b>프로 관리</button>
       </div>
     </nav>
   </div>
@@ -449,13 +479,18 @@
     <div id="slotBody"></div>
   </section>
 
+  <section class="sheet" id="proSheet" role="dialog" aria-modal="true" aria-labelledby="proTitle">
+    <div class="sheet-grip"></div>
+    <div id="proBody"></div>
+  </section>
+
   <div class="confirm" id="confirmBox" role="alertdialog" aria-modal="true">
     <div class="confirm-card" id="confirmCard"></div>
   </div>
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261220b"></script>
+  <script src="app-core.js?v=20261220c"></script>
   <script>
   (function () {
     'use strict';
@@ -468,7 +503,8 @@
       pin: '', data: null, pro: null, dayIndex: 0, tab: 'timetable',
       loading: false, error: '', cancelFilter: 'all', cancelPro: 'all', slot: null, sheetUrl: '',
       statsPro: 'all', statsMonth: '',   // 레슨횟수 탭: 프로 필터 · 선택한 달(YYYY-MM, 비우면 이번 달)
-      blockMode: 'block'          // 'block' = 차단 추가 / 'open' = 일·월 임시 오픈
+      blockMode: 'block',         // 'block' = 차단 추가 / 'open' = 일·월 임시 오픈
+      proEditId: ''               // 프로 관리: 수정 중인 프로 id (빈 값 = 새 프로)
     };
 
     /* ────────────────────────── 작은 도우미 ────────────────────────── */
@@ -502,6 +538,11 @@
       var pros = (state.data && state.data.pros) || [];
       for (var i = 0; i < pros.length; i++) if (pros[i].id === id) return pros[i];
       return { id: id, name: '', period: '' };
+    }
+    function hasPro_(data, id) {
+      var pros = (data && data.pros) || [];
+      for (var i = 0; i < pros.length; i++) if (pros[i].id === id) return true;
+      return false;
     }
     function currentDay() {
       if (!state.data || !state.data.grid[state.pro]) return null;
@@ -618,6 +659,13 @@
       state.data = res;
       state.sheetUrl = res.sheetUrl || state.sheetUrl;
       updateSheetLink();
+      if (state.statsPro !== 'all' && !hasPro_(res, state.statsPro)) state.statsPro = 'all';
+      if (state.cancelPro !== 'all' && !hasPro_(res, state.cancelPro)) state.cancelPro = 'all';
+      if (!res.pros || !res.pros.length) {
+        state.error = '등록된 프로가 없습니다. [프로 관리]에서 프로를 추가해 주세요.';
+        renderGrid();
+        return;
+      }
       if (!state.pro) state.pro = res.pros[0].id;
       var exists = false;
       for (var i = 0; i < res.pros.length; i++) if (res.pros[i].id === state.pro) exists = true;
@@ -782,9 +830,10 @@
         var on = p.id === activePro;
         var meta = !day.slots.length ? '휴무'
           : (open ? '예약 ' + booked + ' · 가능 ' + open : (day.regularClosed ? '휴무' : '예약 ' + booked + ' · 마감'));
+        var tag = p.period ? esc(p.period) + (p.active === false ? ' · 숨김' : '') : (p.active === false ? '숨김' : '');
         html += '<button type="button" class="pro-tab' + (on ? ' is-on' : '') + '" data-pro="' + esc(p.id) + '"'
           + ' aria-pressed="' + (on ? 'true' : 'false') + '">'
-          + '<span class="pro-period">' + esc(p.period) + '</span>'
+          + (tag ? '<span class="pro-period">' + tag + '</span>' : '')
           + '<span class="pro-name">' + esc(p.name) + ' 프로</span>'
           + '<span class="pro-meta">' + esc(meta) + '</span>'
           + '</button>';
@@ -844,6 +893,9 @@
 
     function renderAll() {
       if (!state.data) return;
+      var names = [];
+      for (var pi = 0; pi < (state.data.pros || []).length; pi++) names.push(state.data.pros[pi].name);
+      if ($('adminSub') && names.length) $('adminSub').textContent = names.join(' · ') + ' 프로';
       $('proTabs').innerHTML = buildProTabs(state.data, state.pro, state.dayIndex);
       $('dayTabs').innerHTML = buildDayTabs(state.data, state.pro, state.dayIndex);
       $('weekLabel').textContent = state.data.week.label;
@@ -857,6 +909,7 @@
       renderBlocks();
       renderStats();
       renderCancels();
+      renderPros();
     }
 
     /* ────────────────────────── 예약불가 목록 ────────────────────────── */
@@ -878,6 +931,7 @@
       var list = (state.data && state.data.blocks) || [];
       var el = $('blockList');
       if (!el) return;
+      renderBlockProOptions();
       $('blockCount').textContent = list.length ? list.length + '건' : '없음';
       if (!$('blkDate').value && state.data) $('blkDate').value = state.data.today;
       el.innerHTML = list.length
@@ -924,7 +978,7 @@
       var slots = num(c.slots) > 0 ? num(c.slots) : 1;
       return '<div class="card">'
         + '<div class="card-top"><strong>' + esc(c.dateLabel) + ' (' + esc(c.dow) + ')</strong>'
-        + '<span class="tag dark">' + esc(c.proName) + '</span>'
+        + '<span class="tag dark">' + esc(c.proName || c.proId || '-') + '</span>'
         + (c.sameDay ? '<span class="tag today">당일 · ' + slots + '회 차감</span>' : '') + '</div>'
         + '<div class="card-line"><b>' + esc(c.name) + '</b> · 뒷4자리 ' + esc(c.last4 || '----')
         + ' · ' + esc(c.time) + '</div>'
@@ -1079,14 +1133,27 @@
     }
 
     /* ────────────────────────── 레슨횟수 ────────────────────────── */
+    function statsProList() {
+      var pros = (state.data && state.data.pros && state.data.pros.length)
+        ? state.data.pros
+        : [{ id: 'choi', name: '최서인' }, { id: 'won', name: '이원' }];
+      return pros;
+    }
+
     function lessonStats() {
       var s = state.data && state.data.lessonStats;
       if (s && s.days) return s;
       return {
         unit: 'slot', slotMinutes: SLOT, today: (state.data && state.data.today) || '',
-        days: [], months: [],
-        totals: { choi: 0, won: 0, choiCancel: 0, wonCancel: 0, choiTotal: 0, wonTotal: 0, total: 0, choiCount: 0, wonCount: 0 }
+        proIds: statsProList().map(function (p) { return p.id; }),
+        days: [], months: [], totals: {}
       };
+    }
+
+    function statsSum(list, obj, suffix) {
+      var n = 0;
+      for (var i = 0; i < list.length; i++) n += num(obj[list[i].id + (suffix || '')]);
+      return n;
     }
 
     function statsMonthOf(dateStr) { return String(dateStr || '').slice(0, 7); }
@@ -1125,25 +1192,23 @@
 
     function monthAgg(s, mk) {
       for (var i = 0; i < (s.months || []).length; i++) if (s.months[i].month === mk) return s.months[i];
-      return {
-        month: mk, choi: 0, won: 0, choiCancel: 0, wonCancel: 0, choiTotal: 0, wonTotal: 0,
-        total: 0, choiCount: 0, wonCount: 0, days: 0
-      };
+      return { month: mk, days: 0 };
     }
 
     function statsProName(id) {
       if (id === 'all') return '전체';
       var p = proOf(id);
-      return (p && p.name) || (id === 'choi' ? '최서인' : (id === 'won' ? '이원' : id));
+      if (p && p.name) return p.name;
+      if (id === 'choi') return '최서인';
+      if (id === 'won') return '이원';
+      return String(id || '');
     }
 
     function buildStatsProTabs() {
       var pro = state.statsPro || 'all';
       var html = '<button type="button" class="cpro-tab' + (pro === 'all' ? ' is-on' : '') + '"'
         + ' data-spro="all" aria-pressed="' + (pro === 'all' ? 'true' : 'false') + '">전체</button>';
-      var pros = (state.data && state.data.pros && state.data.pros.length)
-        ? state.data.pros
-        : [{ id: 'choi', name: '최서인' }, { id: 'won', name: '이원' }];
+      var pros = statsProList();
       for (var i = 0; i < pros.length; i++) {
         var on = pros[i].id === pro;
         html += '<button type="button" class="cpro-tab' + (on ? ' is-on' : '') + '"'
@@ -1173,24 +1238,26 @@
     function statsSummaryHTML(s, mk, pro) {
       var m = monthAgg(s, mk);
       var t = s.totals || {};
+      var pros = statsProList();
       var one = pro !== 'all';
       var name = statsProName(pro);
       var html = '<div class="stat-rows">';
       if (one) {
         html += statsProRowHTML(pro, name + ' 프로', m[pro], m[pro + 'Cancel'], true);
       } else {
-        html += statsProRowHTML('choi', '최서인 프로', m.choi, m.choiCancel, false)
-          + statsProRowHTML('won', '이원 프로', m.won, m.wonCancel, false)
-          + statsProRowHTML('all', Number(String(mk).slice(5)) + '월 전체',
-            num(m.choi) + num(m.won), num(m.choiCancel) + num(m.wonCancel), true);
+        for (var i = 0; i < pros.length; i++) {
+          html += statsProRowHTML(pros[i].id, pros[i].name + ' 프로', m[pros[i].id], m[pros[i].id + 'Cancel'], false);
+        }
+        html += statsProRowHTML('all', Number(String(mk).slice(5)) + '월 전체',
+          statsSum(pros, m, ''), statsSum(pros, m, 'Cancel'), true);
       }
       html += '</div>'
         + '<p class="stat-note">20분 1타임 = 1회 · 당일취소는 프로 수당이 나가는 건이라 총 횟수에 더합니다 (사전 취소는 빠짐)</p>';
-      var count = one ? num(m[pro + 'Count']) : num(m.choiCount) + num(m.wonCount);
+      var count = one ? num(m[pro + 'Count']) : statsSum(pros, m, 'Count');
       var line = '이 달 ' + (one ? name + ' 프로 ' : '') + '예약 ' + count + '건 (2타임 연속은 1건)';
-      var lesson = one ? num(t[pro]) : num(t.choi) + num(t.won);
-      var cancel = one ? num(t[pro + 'Cancel']) : num(t.choiCancel) + num(t.wonCancel);
-      var total = one ? num(t[pro + 'Total']) : num(t.total);
+      var lesson = one ? num(t[pro]) : statsSum(pros, t, '');
+      var cancel = one ? num(t[pro + 'Cancel']) : statsSum(pros, t, 'Cancel');
+      var total = one ? num(t[pro + 'Total']) : statsSum(pros, t, 'Total');
       if (total > 0) {
         line += ' · 전체 기간 레슨 ' + lesson + '회 · 당일취소 ' + cancel + '회 · 총 ' + total + '회';
       }
@@ -1211,17 +1278,24 @@
 
     /** 날짜 카드 한 장. 프로를 고르면 그 프로 줄만 남기고 합계도 그 프로 기준으로 셉니다. */
     function statsDayRow(d, pro) {
-      var total = pro === 'all' ? num(d.choiTotal) + num(d.wonTotal) : num(d[pro + 'Total']);
+      var pros = statsProList();
+      var total = pro === 'all'
+        ? (d.total !== undefined ? num(d.total) : statsSum(pros, d, 'Total'))
+        : num(d[pro + 'Total']);
       if (total === 0) return '';
       var cls = 'stat-day';
       if (d.dow === '일') cls += ' is-red';
       else if (d.dow === '토') cls += ' is-blue';
+      var lines = '';
+      for (var i = 0; i < pros.length; i++) {
+        if (pro !== 'all' && pros[i].id !== pro) continue;
+        lines += statsDayPro(pros[i].id, statsProName(pros[i].id), d[pros[i].id], d[pros[i].id + 'Cancel'], pro === pros[i].id);
+      }
       return '<div class="' + cls + '" data-date="' + esc(d.date) + '" title="' + esc(d.date) + '">'
         + '<div class="stat-day-date"><strong>' + esc(String(d.date).slice(5).replace('-', '/')) + '</strong>'
         + '<span>' + esc(d.dow) + '</span></div>'
         + '<div class="stat-day-nums">'
-        + (pro === 'won' ? '' : statsDayPro('choi', statsProName('choi'), d.choi, d.choiCancel, pro === 'choi'))
-        + (pro === 'choi' ? '' : statsDayPro('won', statsProName('won'), d.won, d.wonCancel, pro === 'won'))
+        + lines
         + '<span class="sd-total">합계 ' + total + '회</span>'
         + '</div></div>';
     }
@@ -1229,22 +1303,26 @@
     function renderStats() {
       if (!state.data) return;
       var s = lessonStats();
+      var pros = statsProList();
       var pro = state.statsPro || 'all';
+      if (pro !== 'all' && !hasPro_(state.data, pro)) { state.statsPro = pro = 'all'; }
       var mk = statsMonth();
       state.statsMonth = mk;
       var keys = statsMonthKeys(s);
       var m = monthAgg(s, mk);
       var days = (s.days || []).filter(function (d) { return String(d.date).slice(0, 7) === mk; }).reverse();
 
-      /* 선택한 프로 기준 일수 (전체면 양쪽 합계 기준) */
+      /* 선택한 프로 기준 일수 (전체면 모든 프로 합계 기준) */
       var dayCount = 0;
       for (var d = 0; d < days.length; d++) {
         var dayTotal = pro === 'all'
-          ? num(days[d].choiTotal) + num(days[d].wonTotal)
+          ? (days[d].total !== undefined ? num(days[d].total) : statsSum(pros, days[d], 'Total'))
           : num(days[d][pro + 'Total']);
         if (dayTotal > 0) dayCount++;
       }
-      var monthTotal = pro === 'all' ? num(m.total) : num(m[pro + 'Total']);
+      var monthTotal = pro === 'all'
+        ? (m.total !== undefined ? num(m.total) : statsSum(pros, m, 'Total'))
+        : num(m[pro + 'Total']);
 
       var tabs = $('statsProTabs');
       if (tabs) tabs.innerHTML = buildStatsProTabs();
@@ -1277,6 +1355,346 @@
       $('statsDays').innerHTML = html;
     }
 
+    /* ────────────────────────── 프로 관리 ────────────────────────── */
+    function blockSummaryText(blocks) {
+      if (!blocks || !blocks.length) return '없음';
+      var parts = [];
+      for (var i = 0; i < blocks.length; i++) {
+        var b = blocks[i] || {};
+        var lab = String(b.label || '').trim();
+        parts.push((lab ? lab + ' ' : '') + (b.from || '') + '~' + (b.to || ''));
+      }
+      return parts.join(', ');
+    }
+
+    function proById(id) {
+      var pros = (state.data && state.data.pros) || [];
+      for (var i = 0; i < pros.length; i++) if (pros[i].id === id) return pros[i];
+      return null;
+    }
+
+    function toBlockPayload_(blocks) {
+      var out = [];
+      for (var i = 0; i < (blocks || []).length; i++) {
+        var b = blocks[i] || {};
+        out.push({ label: b.label || '', from_t: b.from || '', to_t: b.to || '' });
+      }
+      return out;
+    }
+
+    function proCardHtml(p) {
+      var hidden = p.active === false;
+      var lines = '';
+      function blockLines(blocks, dayName) {
+        var h = '';
+        if (!blocks || !blocks.length) {
+          h += '<div class="pro-block-line"><span class="pbl-day">' + esc(dayName) + '</span>'
+            + '<span class="pbl-label" style="color:var(--muted)">없음</span><span></span></div>';
+          return h;
+        }
+        for (var i = 0; i < blocks.length; i++) {
+          var b = blocks[i] || {};
+          h += '<div class="pro-block-line"><span class="pbl-day">' + (i === 0 ? esc(dayName) : '') + '</span>'
+            + '<span class="pbl-label">' + esc(b.label || '') + '</span>'
+            + '<span>' + esc(b.from || '') + ' ~ ' + esc(b.to || '') + '</span></div>';
+        }
+        return h;
+      }
+      lines += blockLines(p.weekdayBlocks, '평일');
+      lines += blockLines(p.saturdayBlocks, '토요일');
+      var counts = '';
+      if (num(p.bookingCount) || num(p.cancelCount)) {
+        counts = '<div class="card-line" style="color:var(--muted);font-size:11px">예약 기록 ' + num(p.bookingCount) + '건 · 취소 기록 ' + num(p.cancelCount) + '건</div>';
+      }
+      return '<div class="card" data-procard="' + esc(p.id) + '">'
+        + '<div class="pro-card-head"><strong>' + esc(p.name) + ' 프로</strong>'
+        + (p.period ? '<span class="tag">' + esc(p.period) + '</span>' : '')
+        + '<span class="tag ' + (hidden ? 'dark' : '') + '">' + (hidden ? '숨김' : '활성') + '</span>'
+        + '<span class="tag dark">순서 ' + num(p.sortOrder) + '</span></div>'
+        + '<div class="pro-blocks">' + lines + '</div>'
+        + counts
+        + '<div class="pro-block-actions">'
+        + '<button type="button" class="link-plain" data-proedit="' + esc(p.id) + '">수정</button>'
+        + '<button type="button" class="link-plain" data-protoggle="' + esc(p.id) + '">' + (hidden ? '다시 보이기' : '숨김') + '</button>'
+        + '<button type="button" class="link-danger" data-prodel="' + esc(p.id) + '">삭제</button>'
+        + '</div></div>';
+    }
+
+    function renderPros() {
+      var el = $('proList');
+      if (!el || !state.data) return;
+      var pros = state.data.pros || [];
+      $('prosTop').textContent = pros.length ? pros.length + '명' : '없음';
+      el.innerHTML = pros.length
+        ? pros.map(proCardHtml).join('')
+        : '<div class="empty"><b>등록된 프로가 없습니다</b>위 [+ 새 프로 추가]로 프로를 등록해 주세요.</div>';
+    }
+
+    function renderBlockProOptions() {
+      var sel = $('blkPro');
+      if (!sel || !state.data) return;
+      var pros = state.data.pros || [];
+      var sig = pros.map(function (p) { return p.id + ':' + p.name + ':' + (p.active === false ? '0' : '1'); }).join('|');
+      if (sel.getAttribute('data-sig') === sig) return;
+      var cur = sel.value || 'all';
+      var html = '<option value="all">전체</option>';
+      for (var i = 0; i < pros.length; i++) {
+        html += '<option value="' + esc(pros[i].id) + '">' + esc(pros[i].name)
+          + (pros[i].active === false ? ' (숨김)' : '') + '</option>';
+      }
+      sel.innerHTML = html;
+      var ok = cur === 'all';
+      for (var j = 0; j < pros.length; j++) if (pros[j].id === cur) ok = true;
+      sel.value = ok ? cur : 'all';
+      sel.setAttribute('data-sig', sig);
+    }
+
+    function proRowHtml(b) {
+      b = b || {};
+      return '<div class="pro-row" data-prow="1">'
+        + '<input type="text" class="prow-label" maxlength="20" placeholder="라벨" value="' + esc(b.label || '') + '">'
+        + '<input type="time" class="prow-from" value="' + esc(b.from || '') + '">'
+        + '<span style="flex:none;color:var(--muted);font-weight:800">~</span>'
+        + '<input type="time" class="prow-to" value="' + esc(b.to || '') + '">'
+        + '<button type="button" class="pro-row-del" data-prowdel="1" aria-label="시간 블록 삭제">✕</button>'
+        + '</div>';
+    }
+
+    function proRowsHtml(blocks) {
+      var h = '';
+      for (var i = 0; i < (blocks || []).length; i++) h += proRowHtml(blocks[i]);
+      return h;
+    }
+
+    function addProRow(containerId) {
+      var el = $(containerId);
+      if (!el) return;
+      var tmp = document.createElement('div');
+      tmp.innerHTML = proRowHtml(null);
+      var row = tmp.firstChild;
+      if (row) el.appendChild(row);
+    }
+
+    function collectProRows(containerId) {
+      var el = $(containerId);
+      var out = [];
+      if (!el) return out;
+      var rows = el.getElementsByClassName ? el.getElementsByClassName('pro-row') : [];
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var l = row.querySelector('.prow-label');
+        var f = row.querySelector('.prow-from');
+        var t = row.querySelector('.prow-to');
+        out.push({
+          label: String((l && l.value) || '').replace(/\s+/g, ' ').trim(),
+          from_t: String((f && f.value) || '').trim(),
+          to_t: String((t && t.value) || '').trim()
+        });
+      }
+      return out;
+    }
+
+    function validateProBlocks(blocks, dayName) {
+      for (var i = 0; i < blocks.length; i++) {
+        var b = blocks[i];
+        if (!b.from_t || !b.to_t) return dayName + ' ' + (i + 1) + '번째 블록의 시작·종료 시간을 입력해 주세요.';
+        if (b.to_t < b.from_t) return dayName + ' ' + (i + 1) + '번째 블록은 종료가 시작보다 빠를 수 없습니다.';
+        var diff = toMin(b.to_t) - toMin(b.from_t);
+        if (diff < 0 || diff % SLOT !== 0) return dayName + ' ' + (i + 1) + '번째 블록은 20분 단위로 맞춰 주세요. (예: 07:00 ~ 10:40)';
+        if (i > 0 && b.from_t <= blocks[i - 1].to_t) return dayName + ' 시간 블록이 겹치거나 순서가 바뀌었습니다.';
+      }
+      return '';
+    }
+
+    function openProForm(pro) {
+      var isEdit = !!(pro && pro.id);
+      state.proEditId = isEdit ? pro.id : '';
+      var badges = ['오전', '오후', '종일'];
+      var chips = '';
+      for (var i = 0; i < badges.length; i++) {
+        chips += '<button type="button" data-probadge="' + badges[i] + '">' + badges[i] + '</button>';
+      }
+      var nextSort = 1;
+      var pros = (state.data && state.data.pros) || [];
+      for (var j = 0; j < pros.length; j++) nextSort = Math.max(nextSort, num(pros[j].sortOrder) + 1);
+      $('proBody').innerHTML = ''
+        + '<p class="sheet-kicker">프로 관리</p>'
+        + '<h2 class="sheet-title" id="proTitle">' + (isEdit ? esc(pro.name) + ' 프로 수정' : '새 프로 추가') + '</h2>'
+        + '<div class="field"><label for="proName">프로 이름 *</label>'
+        + '<input id="proName" type="text" maxlength="20" placeholder="예: 박지훈" value="' + esc(isEdit ? pro.name : '') + '" autocomplete="off"></div>'
+        + '<div class="field"><label for="proBadge">배지 (탭에 표시)</label>'
+        + '<input id="proBadge" type="text" maxlength="10" placeholder="예: 오전 · 오후 · 종일" value="' + esc(isEdit ? (pro.period || '') : '') + '" autocomplete="off">'
+        + '<div class="pro-badge-chips">' + chips + '</div></div>'
+        + '<div class="field"><label>평일 시간 블록 (월~금)</label>'
+        + '<div id="proWeekdayRows">' + proRowsHtml(isEdit ? pro.weekdayBlocks : []) + '</div>'
+        + '<button type="button" class="link-plain pro-add-row" id="proAddWeekday">+ 평일 블록 추가</button></div>'
+        + '<p class="hint" style="margin-top:-4px">라벨은 칸 위 제목(예: 오전)이고, 시작·종료는 20분 단위(예: 07:00 ~ 10:40)입니다.</p>'
+        + '<div class="field"><label>토요일·공휴일 시간 블록</label>'
+        + '<div id="proSaturdayRows">' + proRowsHtml(isEdit ? pro.saturdayBlocks : []) + '</div>'
+        + '<button type="button" class="link-plain pro-add-row" id="proAddSaturday">+ 토요일 블록 추가</button></div>'
+        + '<label class="check"><input type="checkbox" id="proActive"' + (!isEdit || pro.active !== false ? ' checked' : '') + '> 회원 화면에 보이기 (체크 해제 = 숨김)</label>'
+        + '<div class="field"><label for="proSort">정렬 순서 (작을수록 앞)</label>'
+        + '<input id="proSort" type="number" inputmode="numeric" min="0" max="999" value="' + (isEdit ? num(pro.sortOrder) : nextSort) + '"></div>'
+        + '<div id="proFormErr" class="hint" style="margin:2px 0 6px;color:#B3261E;font-weight:800;min-height:15px"></div>'
+        + '<button type="button" class="btn-primary" id="proSave">저장</button>'
+        + '<button type="button" class="btn-ghost" id="proClose">닫기</button>';
+
+      openSheet('proSheet');
+      $('proSave').addEventListener('click', savePro);
+      $('proClose').addEventListener('click', closeSheets);
+      $('proAddWeekday').addEventListener('click', function () { addProRow('proWeekdayRows'); });
+      $('proAddSaturday').addEventListener('click', function () { addProRow('proSaturdayRows'); });
+      $('proBody').onclick = function (e) {
+        var del = closest(e.target, '[data-prowdel]');
+        if (del) {
+          var row = closest(del, '.pro-row');
+          if (row && row.parentNode) row.parentNode.removeChild(row);
+          return;
+        }
+        var chip = closest(e.target, '[data-probadge]');
+        if (chip) { var b = $('proBadge'); if (b) b.value = chip.getAttribute('data-probadge'); }
+      };
+      setTimeout(function () { var el = $('proName'); if (el) el.focus(); }, 240);
+    }
+
+    function savePro() {
+      var errEl = $('proFormErr');
+      function fail(msg) { if (errEl) errEl.textContent = msg; toast(msg); }
+      var name = String(($('proName') && $('proName').value) || '').replace(/\s+/g, ' ').trim();
+      if (!name) { fail('프로 이름을 입력해 주세요.'); return; }
+      var badge = String(($('proBadge') && $('proBadge').value) || '').replace(/\s+/g, ' ').trim();
+      var wk = collectProRows('proWeekdayRows');
+      var sat = collectProRows('proSaturdayRows');
+      var msg = validateProBlocks(wk, '평일') || validateProBlocks(sat, '토요일');
+      if (msg) { fail(msg); return; }
+      if (!wk.length && !sat.length) { fail('평일이나 토요일 시간 블록을 하나 이상 넣어 주세요.'); return; }
+      var payload = {
+        id: state.proEditId || '',
+        name: name,
+        badge: badge,
+        active: !!($('proActive') && $('proActive').checked),
+        sort_order: num($('proSort') && $('proSort').value),
+        weekday_blocks: wk,
+        saturday_blocks: sat
+      };
+      var btn = $('proSave');
+      if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
+      callServer('adminSavePro', [state.pin, payload], function (res) {
+        if (btn) { btn.disabled = false; btn.textContent = '저장'; }
+        if (!res || !res.ok) {
+          if (res && res.code === 'UNAUTHORIZED') { lockApp('다시 로그인해 주세요.'); return; }
+          var m = (res && res.message) || '저장하지 못했습니다.';
+          if (errEl) errEl.textContent = m;
+          toast(m);
+          return;
+        }
+        toast(res.message || '저장했습니다.');
+        closeSheets();
+        loadData(state.data ? state.data.week.start : '');
+      }, function (err) {
+        if (btn) { btn.disabled = false; btn.textContent = '저장'; }
+        toast('통신 오류: ' + ((err && err.message) || err));
+      });
+    }
+
+    function toggleProActive(id) {
+      var p = proById(id);
+      if (!p) { toast('프로를 찾지 못했습니다.'); return; }
+      var nextActive = p.active === false;
+      confirmDialog({
+        title: (nextActive ? '다시 보이기' : '숨김 처리') + '할까요?',
+        body: '<b>' + esc(p.name) + ' 프로</b>를 ' + (nextActive
+          ? '회원 화면 탭과 예약에 <b>다시 보이게</b> 합니다.'
+          : '<b>숨김</b> 처리합니다. 회원 화면 탭에서 빠지고 새 예약을 받지 않습니다.<br>예약·취소 기록과 통계는 그대로 남습니다.'),
+        okLabel: nextActive ? '다시 보이기' : '숨김',
+        noLabel: '그만두기',
+        onOk: function () {
+          callServer('adminSavePro', [state.pin, {
+            id: p.id, name: p.name, badge: p.period || '', active: nextActive,
+            sort_order: num(p.sortOrder),
+            weekday_blocks: toBlockPayload_(p.weekdayBlocks),
+            saturday_blocks: toBlockPayload_(p.saturdayBlocks)
+          }], function (res) {
+            if (!res || !res.ok) {
+              if (res && res.code === 'UNAUTHORIZED') { lockApp('다시 로그인해 주세요.'); return; }
+              toast((res && res.message) || '저장하지 못했습니다.');
+              return;
+            }
+            toast(res.message || '저장했습니다.');
+            loadData(state.data ? state.data.week.start : '');
+          });
+        }
+      });
+    }
+
+    /* 프로 삭제 — 관리자 비밀번호(4자리)를 먼저 받아 서버에서 확인합니다. (틀리면 삭제 안 됨) */
+    function openDeleteProPin(p) {
+      if (!p || !p.id) { toast('프로를 찾지 못했습니다.'); return; }
+      var bc = num(p.bookingCount), cc = num(p.cancelCount);
+      var warn = (bc + cc > 0)
+        ? '예약 기록 ' + bc + '건 · 취소 기록 ' + cc + '건이 있습니다. 기록·통계를 남기려면 삭제 대신 [숨김]을 추천합니다. 삭제하면 통계에서 빠집니다.'
+        : '이 프로를 완전히 삭제합니다. 되돌릴 수 없습니다.';
+      $('confirmCard').innerHTML = ''
+        + '<h3 style="margin:0 0 8px;font-size:16.5px;font-weight:800">「' + esc(p.name) + '」 프로를 삭제할까요?</h3>'
+        + '<div style="font-size:13px;color:#49584F;line-height:1.6">'
+        + '<b>' + esc(p.name) + ' 프로</b> · ' + esc(p.period || '배지 없음') + ' · ' + (p.active === false ? '숨김' : '활성') + '<br>'
+        + '평일 ' + esc(blockSummaryText(p.weekdayBlocks)) + '<br>토요일 ' + esc(blockSummaryText(p.saturdayBlocks))
+        + '</div>'
+        + '<p class="hint" style="margin:9px 0 0;color:#7A5A16;font-weight:700">' + esc(warn) + '</p>'
+        + '<div class="field" style="margin-top:12px"><label for="cfPin">관리자 비밀번호 (4자리)</label>'
+        + '<input id="cfPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="••••"></div>'
+        + '<div id="cfPinErr" class="hint" style="margin:2px 0 0;color:#B3261E;font-weight:800;min-height:15px"></div>'
+        + '<div class="confirm-actions">'
+        + '<button type="button" class="btn-ghost" id="cfNo">그만두기</button>'
+        + '<button type="button" class="btn-primary" id="cfYes" style="background:#B3261E">삭제</button>'
+        + '</div>';
+      $('confirmBox').classList.add('is-on');
+      $('cfNo').addEventListener('click', closeConfirm);
+      $('cfYes').addEventListener('click', function () { submitDeletePro(p); });
+      var pinEl = $('cfPin');
+      if (pinEl) {
+        pinEl.addEventListener('keydown', function (e) { if (e && e.key === 'Enter') submitDeletePro(p); });
+        setTimeout(function () { try { pinEl.focus(); } catch (e) {} }, 60);
+      }
+    }
+
+    function submitDeletePro(p) {
+      var pinEl = $('cfPin');
+      var errEl = $('cfPinErr');
+      var pin = String((pinEl && pinEl.value) || '').replace(/[^0-9]/g, '');
+      if (pin.length !== 4) {
+        if (errEl) errEl.textContent = '관리자 비밀번호 4자리를 입력해 주세요.';
+        if (pinEl) { try { pinEl.focus(); } catch (e) {} }
+        return;
+      }
+      var btn = $('cfYes');
+      if (btn) { btn.disabled = true; btn.textContent = '삭제 중…'; }
+      callServer('adminDeletePro', [pin, p.id], function (res) {
+        if (btn) { btn.disabled = false; btn.textContent = '삭제'; }
+        if (!res || !res.ok) {
+          if (res && res.code === 'NOT_FOUND') {
+            toast(res.message || '이미 삭제되었거나 없는 프로입니다.');
+            closeConfirm();
+            loadData(state.data ? state.data.week.start : '');
+            return;
+          }
+          var msg = (res && res.code === 'UNAUTHORIZED')
+            ? '비밀번호가 올바르지 않습니다.'
+            : ((res && res.message) || '삭제하지 못했습니다.');
+          if (errEl) errEl.textContent = msg;
+          toast(msg);
+          if (pinEl) { pinEl.value = ''; try { pinEl.focus(); } catch (e) {} }
+          return;
+        }
+        closeConfirm();
+        toast(res.message || '프로를 삭제했습니다.');
+        loadData(state.data ? state.data.week.start : '');
+      }, function (err) {
+        if (btn) { btn.disabled = false; btn.textContent = '삭제'; }
+        toast('통신 오류: ' + ((err && err.message) || err));
+      });
+    }
+
     /* ────────────────────────── 탭 ────────────────────────── */
     function setTab(tab) {
       state.tab = tab;
@@ -1284,13 +1702,16 @@
       $('tabBlocks').hidden = tab !== 'blocks';
       $('tabStats').hidden = tab !== 'stats';
       $('tabCancels').hidden = tab !== 'cancels';
+      $('tabPros').hidden = tab !== 'pros';
       $('tabBtnTimetable').className = 'tabbar-btn' + (tab === 'timetable' ? ' is-on' : '');
       $('tabBtnBlocks').className = 'tabbar-btn' + (tab === 'blocks' ? ' is-on' : '');
       $('tabBtnStats').className = 'tabbar-btn' + (tab === 'stats' ? ' is-on' : '');
       $('tabBtnCancels').className = 'tabbar-btn' + (tab === 'cancels' ? ' is-on' : '');
+      $('tabBtnPros').className = 'tabbar-btn' + (tab === 'pros' ? ' is-on' : '');
       if (tab === 'blocks') renderBlocks();
       if (tab === 'stats') renderStats();
       if (tab === 'cancels') renderCancels();
+      if (tab === 'pros') renderPros();
     }
 
     /* ────────────────────────── 칸 누르기 ────────────────────────── */
@@ -1646,9 +2067,12 @@
     function closeSheets() {
       $('backdrop').classList.remove('is-on');
       $('slotSheet').classList.remove('is-on');
+      $('proSheet').classList.remove('is-on');
       document.body.style.overflow = '';
       $('slotBody').innerHTML = '';   // 닫힌 시트의 버튼이 뒤에 남지 않게
+      $('proBody').innerHTML = '';
       state.slot = null;
+      state.proEditId = '';
     }
 
     function closeConfirm() {
@@ -1676,6 +2100,8 @@
 
     /* ────────────────────────── 엑셀 백업 (CSV) ────────────────────────── */
     function proNameOf_(id) {
+      var p = proOf(id);
+      if (p && p.name) return p.name;
       if (id === 'choi') return '최서인';
       if (id === 'won') return '이원';
       return '';
@@ -1853,6 +2279,16 @@
         renderCancels();
       });
 
+      $('proAddBtn').addEventListener('click', function () { openProForm(null); });
+      $('proList').addEventListener('click', function (e) {
+        var btn = closest(e.target, '[data-proedit]');
+        if (btn) { openProForm(proById(btn.getAttribute('data-proedit'))); return; }
+        btn = closest(e.target, '[data-protoggle]');
+        if (btn) { toggleProActive(btn.getAttribute('data-protoggle')); return; }
+        btn = closest(e.target, '[data-prodel]');
+        if (btn) { openDeleteProPin(proById(btn.getAttribute('data-prodel'))); return; }
+      });
+
       $('cancelFilter').addEventListener('click', function (e) {
         var btn = closest(e.target, '[data-cfilter]');
         if (!btn) return;
@@ -1925,6 +2361,10 @@
         buildProTabs: buildProTabs,
         buildDayTabs: buildDayTabs,
         buildCancelProTabs: buildCancelProTabs,
+        buildStatsProTabs: buildStatsProTabs,
+        statsSummaryHTML: statsSummaryHTML,
+        statsDayRow: statsDayRow,
+        proCardHtml: proCardHtml,
         blockCard: blockCard,
         cancelCard: cancelCard,
         blocksForSlot: blocksForSlot,
@@ -1963,6 +2403,17 @@
           openDeleteCancelPin: openDeleteCancelPin,
           submitDeleteCancel: submitDeleteCancel,
           openDeleteCancelById: openDeleteCancelById,
+          renderPros: renderPros,
+          renderBlockProOptions: renderBlockProOptions,
+          proCardHtml: proCardHtml,
+          openProForm: openProForm,
+          addProRow: addProRow,
+          collectProRows: collectProRows,
+          validateProBlocks: validateProBlocks,
+          savePro: savePro,
+          toggleProActive: toggleProActive,
+          openDeleteProPin: openDeleteProPin,
+          submitDeletePro: submitDeletePro,
           removeBlock: removeBlock,
           addBlockFromForm: addBlockFromForm,
           exportBackup: exportBackup,

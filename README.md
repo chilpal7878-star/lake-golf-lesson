@@ -17,9 +17,9 @@
 | 파일 | 설명 |
 |---|---|
 | `index.html` | 회원용 예약 화면 (모바일 최적화) |
-| `admin.html` | 관리자 화면 — 같은 주소에 `?mode=admin`, PIN `1004` · 상단 `📥 엑셀 백업`(전체 예약·취소·차단 CSV 내려받기) |
+| `admin.html` | 관리자 화면 — 같은 주소에 `?mode=admin`, PIN `1004` · `프로 관리` 탭(추가·수정·숨김·삭제 PIN 확인) · 상단 `📥 엑셀 백업`(전체 예약·취소·차단 CSV 내려받기) |
 | `app-core.js` | 공용 코어 — 시간표·예약 규칙 계산(기존 `Code.gs` 이식) + Supabase RPC 연결 |
-| `supabase/schema.sql` | 테이블 5개 · RPC 12개 · 권한 설정 (SQL Editor에 한 번에 붙여넣기) |
+| `supabase/schema.sql` | 테이블 6개 · RPC 14개 · 권한 설정 (SQL Editor에 한 번에 붙여넣기) |
 
 ## 구조
 
@@ -29,10 +29,12 @@
   - `blocked_slots` — 예약불가 / 일·월 임시 오픈 (`pro_id` null = 전체)
   - `holidays` — 음력·대체·임시 공휴일 (양력 8개는 함수에 내장)
   - `admin_config` — 관리자 PIN·연동 키 (비공개, `admin_check_pin`·`lesson_sync_feed`로만 확인)
-- **RPC** (security definer, anon 실행 허용은 아래 12개만)
+  - `pros` — 프로 목록과 기본 시간표(`weekday_blocks`·`saturday_blocks` jsonb, `active`·`sort_order`). 회원·관리자 화면의 프로 탭·시간표·통계·차단이 모두 여기서 동적으로 읽습니다.
+- **RPC** (security definer, anon 실행 허용은 아래 14개만)
   - 회원: `member_week`, `book_lesson`, `cancel_lesson`, `get_my_bookings`
-  - 관리자(PIN 확인): `admin_get_data`, `admin_export_all`, `admin_book_lesson`, `admin_cancel_lesson`, `admin_add_block`, `admin_remove_block`, `admin_delete_cancellation`
+  - 관리자(PIN 확인): `admin_get_data`, `admin_export_all`, `admin_book_lesson`, `admin_cancel_lesson`, `admin_add_block`, `admin_remove_block`, `admin_delete_cancellation`, `admin_save_pro`, `admin_delete_pro`
   - 회원관리 연동(연동 키 확인): `lesson_sync_feed` — 예약(1~2타임)·당일취소 목록을 돌려줍니다. `admin_config.sync_key` 값은 공개 저장소에 적지 않고 DB에만 넣습니다.
+- **프로 관리**: 관리자 `프로 관리` 탭 — 프로 추가·수정(이름, 배지, 평일/토요일 시간 블록, 정렬, 활성)·숨김/다시 보이기·삭제. 삭제는 관리자 비밀번호(4자리)를 먼저 확인하고, 틀리면 삭제하지 않습니다. 숨김은 회원 화면 탭에서만 빠지고 예약·취소 기록과 통계는 남습니다.
 - **취소기록 삭제**: 관리자 `취소기록` 탭 각 카드의 `삭제` → 관리자 비밀번호(4자리) 확인 후 `admin_delete_cancellation`이 취소 기록을 지웁니다. 당일취소를 지우면 회원관리 앱의 자동 차감도 다음 동기화에 복구됩니다.
 - **엑셀 백업**: 관리자 화면 상단 `📥 엑셀 백업` → `골프레슨_백업_YYYY-MM-DD.csv` (UTF-8 BOM, 엑셀에서 한글 안 깨짐). `admin_export_all`이 `bookings`·`cancellations`·`blocked_slots` **전체**를 돌려줍니다.
 - **접속 정보**: `app-core.js` 맨 위 `SUPABASE_URL` · `SUPABASE_ANON_KEY` (공개용 anon 키 — 비밀 아님)
@@ -47,6 +49,8 @@
 
 ## 코드 고치기
 
-1. `app-core.js`의 시간표(`PRO_SCHEDULES`)·공휴일(`HOLIDAYS`)을 고치고,
-2. 관리자 PIN은 SQL Editor에서 `update public.admin_config set value='XXXX' where key='admin_pin';`
-3. 정적 호스팅(또는 Supabase Storage)에 세 파일을 다시 올립니다.
+1. 프로 시간표는 관리자 화면 `프로 관리` 탭(DB `public.pros`)에서 바꿉니다. (새로고침·재배포 없이 바로 반영)
+   `app-core.js`의 `PRO_SCHEDULES`는 응답에 `pros`가 없을 때 쓰는 기본값입니다.
+2. 공휴일은 `HOLIDAYS`·`public.holidays`,
+3. 관리자 PIN은 SQL Editor에서 `update public.admin_config set value='XXXX' where key='admin_pin';`
+4. 정적 호스팅(또는 Supabase Storage)에 세 파일을 다시 올립니다.

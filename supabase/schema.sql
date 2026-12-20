@@ -8,6 +8,8 @@
 --  · v2(2026-12-20): 회원관리 앱 자동 출석·차감 연동용 lesson_sync_feed,
 --    관리자 취소기록 삭제 admin_delete_cancellation 추가.
 --    (연동 키 admin_config.sync_key 값은 공개 저장소에 적지 않고 DB에만 저장합니다.)
+--  · v3(2026-12-20): 프로 관리(public.pros) 추가 — 프로 추가·수정·숨김·삭제(PIN 확인).
+--    시간표·예약·통계·차단이 pros 테이블을 동적으로 읽습니다.
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -63,16 +65,42 @@ create table if not exists public.admin_config (
   value text not null
 );
 
+-- 프로 관리: 프로 목록과 기본 시간표(평일/토요일 블록). 관리자 RPC 로만 수정합니다.
+create table if not exists public.pros (
+  id text primary key,
+  name text not null,
+  badge text not null default '',
+  active boolean not null default true,
+  sort_order int not null default 0,
+  weekday_blocks jsonb not null default '[]'::jsonb,
+  saturday_blocks jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now()
+);
+
 alter table public.bookings      enable row level security;
 alter table public.cancellations enable row level security;
 alter table public.blocked_slots enable row level security;
 alter table public.holidays      enable row level security;
 alter table public.admin_config  enable row level security;
+alter table public.pros          enable row level security;
 -- (정책을 만들지 않음 → anon/authenticated 직접 읽기·쓰기 불가. RPC 로만 접근)
+
+-- 프로 관리(public.pros)로 프로를 자유롭게 추가·수정할 수 있게 프로 ID 고정 체크를 풉니다.
+alter table public.bookings drop constraint if exists bookings_pro_id_check;
 
 -- ── 기본 데이터 ─────────────────────────────────────────────────────────────
 insert into public.admin_config(key, value) values ('admin_pin', '1004')
 on conflict (key) do nothing;
+
+-- 프로 기본값: 기존 Code.gs PRO_SCHEDULES(최서인·이원)와 같은 시간 블록
+insert into public.pros(id, name, badge, active, sort_order, weekday_blocks, saturday_blocks) values
+  ('choi', '최서인', '오전', true, 1,
+   '[{"label":"오전","from_t":"07:00","to_t":"10:40"},{"label":"오후","from_t":"12:00","to_t":"14:40"},{"label":"저녁","from_t":"18:00","to_t":"21:40"}]'::jsonb,
+   '[{"label":"오전","from_t":"09:00","to_t":"11:40"},{"label":"오후","from_t":"13:00","to_t":"16:40"}]'::jsonb),
+  ('won', '이원', '오후', true, 2,
+   '[{"label":"오후","from_t":"15:00","to_t":"22:40"}]'::jsonb,
+   '[{"label":"오후","from_t":"12:00","to_t":"18:40"}]'::jsonb)
+on conflict (id) do nothing;
 
 insert into public.holidays(date, name) values
   ('2026-12-25', '성탄절'),
@@ -133,25 +161,37 @@ language sql immutable as $$
   select extract(month from p_date)::int::text || '/' || extract(day from p_date)::int::text
 $$;
 
+-- 프로 이름 · 배지(기간) · 프로 ID 찾기 — 모두 public.pros 에서 동적으로 읽습니다.
 create or replace function public.pro_name(p text) returns text
-language sql immutable as $$
-  select case when p = 'choi' then '최서인' when p = 'won' then '이원' else '' end
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce((select pr.name from public.pros pr where pr.id = coalesce(p, '')), '')
 $$;
 
 create or replace function public.pro_period(p text) returns text
-language sql immutable as $$
-  select case when p = 'choi' then '오전' when p = 'won' then '오후' else '' end
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce((select pr.badge from public.pros pr where pr.id = coalesce(p, '')), '')
 $$;
 
+-- 입력값(프로 ID, '이름', '오전 · 최서인 프로' 같은 문구)에서 프로 ID 를 찾습니다.
 create or replace function public.pro_id_of(v text) returns text
-language sql immutable as $$
-  select case
-    when s = '' then ''
-    when s = 'choi' or position('최서인' in s) > 0 or position('오전' in s) > 0 then 'choi'
-    when s = 'won'  or position('이원' in s) > 0 or position('오후' in s) > 0 then 'won'
-    else '' end
-  from (select btrim(regexp_replace(coalesce(v, ''), '\s+', '', 'g')) as s) x
-$$;
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare
+  s text;
+  r text;
+begin
+  s := lower(btrim(regexp_replace(coalesce(v, ''), '\s+', '', 'g')));
+  if s = '' then return ''; end if;
+  select pr.id into r from public.pros pr
+   where lower(pr.id) = s
+   order by pr.sort_order, pr.id limit 1;
+  if r is not null then return r; end if;
+  select pr.id into r from public.pros pr
+   where position(lower(pr.name) in s) > 0
+      or (coalesce(pr.badge, '') <> '' and position(lower(pr.badge) in s) > 0)
+   order by (case when position(lower(pr.name) in s) > 0 then 0 else 1 end), pr.sort_order, pr.id
+   limit 1;
+  return coalesce(r, '');
+end $$;
 
 create or replace function public.norm_date(v text) returns date
 language plpgsql immutable as $$
@@ -244,22 +284,24 @@ language sql stable security definer set search_path = public, pg_temp as $$
   select public.holiday_name(p_date) <> ''
 $$;
 
--- 프로별 시간표 블록 (Code.gs PRO_SCHEDULES 와 동일)
+-- 프로별 시간표 블록 — public.pros 의 weekday_blocks / saturday_blocks 를 그대로 읽습니다.
 create or replace function public.pro_blocks(p_pro text, p_type text)
 returns table(block_idx int, label text, from_t text, to_t text)
-language sql immutable as $$
-  select t.block_idx, t.label, t.from_t, t.to_t
-  from (values
-    ('choi', 'weekday',  1, '오전', '07:00', '10:40'),
-    ('choi', 'weekday',  2, '오후', '12:00', '14:40'),
-    ('choi', 'weekday',  3, '저녁', '18:00', '21:40'),
-    ('choi', 'saturday', 1, '오전', '09:00', '11:40'),
-    ('choi', 'saturday', 2, '오후', '13:00', '16:40'),
-    ('won',  'weekday',  1, '오후', '15:00', '22:40'),
-    ('won',  'saturday', 1, '오후', '12:00', '18:40')
-  ) as t(pro, typ, block_idx, label, from_t, to_t)
-  where t.pro = p_pro and t.typ = p_type
-  order by t.block_idx
+language sql stable security definer set search_path = public, pg_temp as $$
+  select t.ord::int as block_idx,
+         coalesce(t.b->>'label', '') as label,
+         coalesce(t.b->>'from_t', '') as from_t,
+         coalesce(t.b->>'to_t', '') as to_t
+  from public.pros pr
+  cross join lateral jsonb_array_elements(
+    case when p_type = 'saturday' then pr.saturday_blocks
+         when p_type = 'weekday' then pr.weekday_blocks
+         else '[]'::jsonb end) with ordinality as t(b, ord)
+  where pr.id = p_pro
+    and coalesce(t.b->>'from_t', '') ~ '^[0-2][0-9]:[0-5][0-9]$'
+    and coalesce(t.b->>'to_t', '') ~ '^[0-2][0-9]:[0-5][0-9]$'
+    and (t.b->>'from_t') <= (t.b->>'to_t')
+  order by t.ord
 $$;
 
 create or replace function public.slots_for_type(p_pro text, p_type text) returns text[]
@@ -373,7 +415,7 @@ returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   v_today date := public.kr_today();
-  v_ws date; v_we date; v_bookings jsonb; v_blocks jsonb;
+  v_ws date; v_we date; v_bookings jsonb; v_blocks jsonb; v_pros jsonb;
 begin
   v_ws := public.resolve_week_start(p_week_start, v_today);
   v_we := v_ws + 6;
@@ -390,13 +432,24 @@ begin
 
   v_blocks := public.blocks_json(v_ws, v_we);
 
+  -- 회원 화면 프로 탭: 활성(active) 프로만, 정렬 순서대로
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'id', p.id, 'name', p.name, 'badge', p.badge,
+      'weekday_blocks', p.weekday_blocks,
+      'saturday_blocks', p.saturday_blocks
+    ) order by p.sort_order, p.id), '[]'::jsonb)
+    into v_pros
+  from public.pros p
+  where p.active;
+
   return jsonb_build_object(
     'ok', true,
     'today', public.kr_today_key(),
     'now', public.kr_now_key(),
     'weekStart', to_char(v_ws, 'YYYY-MM-DD'),
     'bookings', v_bookings,
-    'blocks', v_blocks
+    'blocks', v_blocks,
+    'pros', v_pros
   );
 end $$;
 
@@ -421,7 +474,12 @@ begin
   if v_name = '' then return public.fail_json('INVALID_NAME', '회원 이름을 입력해 주세요.'); end if;
   if char_length(v_name) > 20 then return public.fail_json('INVALID_NAME', '이름은 20자 이내로 입력해 주세요.'); end if;
   if v_last4 !~ '^\d{4}$' then return public.fail_json('INVALID_PHONE', '연락처 뒷 4자리를 숫자 4자리로 입력해 주세요.'); end if;
-  if v_pro = '' then return public.fail_json('INVALID_PRO', '담당 프로를 선택해 주세요.'); end if;
+  if v_pro = '' or not exists(select 1 from public.pros pr where pr.id = v_pro) then
+    return public.fail_json('INVALID_PRO', '담당 프로를 선택해 주세요.');
+  end if;
+  if not exists(select 1 from public.pros pr where pr.id = v_pro and pr.active) then
+    return public.fail_json('INVALID_PRO', public.pro_name(v_pro) || ' 프로는 지금 예약을 받지 않습니다.');
+  end if;
   if v_date is null then return public.fail_json('INVALID_DATE', '날짜를 선택해 주세요.'); end if;
   if v_time = '' then return public.fail_json('INVALID_TIME', '시간을 선택해 주세요.'); end if;
 
@@ -694,21 +752,30 @@ language sql stable security definer set search_path = public, pg_temp as $$
 $$;
 
 -- ── 관리자: 레슨 횟수 집계 (프로별 · 월별 · 일별) ──────────────────────────
+-- public.pros 의 모든 프로(활성·숨김)를 프로 ID 별 키로 집계합니다.
+--  예: { "choi": 레슨, "choiCancel": 당일취소, "choiTotal": 합, "choiCount": 예약건수, "total": 전체 }
 create or replace function public.lesson_stats(p_today date)
 returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
+  v_pro_ids text[];
+  v_keys text[] := array['total'];
   v_days jsonb;
   v_months jsonb := '{}'::jsonb;
-  v_totals jsonb := jsonb_build_object('choi',0,'won',0,'choiCancel',0,'wonCancel',0,
-                                       'choiTotal',0,'wonTotal',0,'total',0,'choiCount',0,'wonCount',0);
-  r jsonb; mo jsonb; mk text; k text;
-  v_keys text[] := array['choi','won','choiCancel','wonCancel','choiTotal','wonTotal','total','choiCount','wonCount'];
+  v_totals jsonb := jsonb_build_object('total', 0);
+  r jsonb; mo jsonb; mk text; v_key text; pid text;
 begin
+  select coalesce(array_agg(p.id order by p.sort_order, p.id), '{}'::text[]) into v_pro_ids from public.pros p;
+  foreach pid in array v_pro_ids loop
+    v_keys := v_keys || array[pid, pid || 'Cancel', pid || 'Total', pid || 'Count'];
+    v_totals := v_totals || jsonb_build_object(pid, 0, pid || 'Cancel', 0, pid || 'Total', 0, pid || 'Count', 0);
+  end loop;
+
   with valid as (
     select b.date as d, b.pro_id as pro, b.name as nm, b.last4 as l4, b.time as t
     from public.bookings b
-    where b.pro_id in ('choi','won') and not public.is_admin_label(b.name)
+    where not public.is_admin_label(b.name)
+      and b.pro_id = any(v_pro_ids)
   ),
   seq as (
     select d, pro, nm, l4, t,
@@ -723,7 +790,7 @@ begin
   sdc as (
     select c.date as d, c.pro_id as pro, sum(c.slot_count)::int as slots
     from public.cancellations c
-    where c.same_day and c.pro_id in ('choi','won')
+    where c.same_day and c.pro_id = any(v_pro_ids)
     group by c.date, c.pro_id
   ),
   keys as (
@@ -738,37 +805,36 @@ begin
     left join cnt cn on cn.d = k.d and cn.pro = k.pro
     left join sdc sc on sc.d = k.d and sc.pro = k.pro
   ),
-  days as (
-    select d,
-      coalesce(sum(case when pro = 'choi' then lesson end), 0)::int as choi,
-      coalesce(sum(case when pro = 'won'  then lesson end), 0)::int as won,
-      coalesce(sum(case when pro = 'choi' then cancel end), 0)::int as choi_cancel,
-      coalesce(sum(case when pro = 'won'  then cancel end), 0)::int as won_cancel,
-      coalesce(sum(case when pro = 'choi' then groups end), 0)::int as choi_count,
-      coalesce(sum(case when pro = 'won'  then groups end), 0)::int as won_count
-    from merged group by d
+  day_vals as (
+    select m.d, jsonb_object_agg(kv.kk, kv.vv) as vals
+    from merged m
+    cross join lateral (values
+      (m.pro, to_jsonb(m.lesson)),
+      (m.pro || 'Cancel', to_jsonb(m.cancel)),
+      (m.pro || 'Total', to_jsonb(m.lesson + m.cancel)),
+      (m.pro || 'Count', to_jsonb(m.groups))
+    ) kv(kk, vv)
+    group by m.d
+  ),
+  day_tot as (
+    select m.d, sum(m.lesson + m.cancel)::int as tot from merged m group by m.d
   )
-  select coalesce(jsonb_agg(jsonb_build_object(
-      'date', to_char(d, 'YYYY-MM-DD'),
-      'dow', public.dow_label(d),
-      'choi', choi, 'won', won,
-      'choiCancel', choi_cancel, 'wonCancel', won_cancel,
-      'choiTotal', choi + choi_cancel, 'wonTotal', won + won_cancel,
-      'total', choi + won + choi_cancel + won_cancel,
-      'choiCount', choi_count, 'wonCount', won_count
-    ) order by d), '[]'::jsonb)
+  select coalesce(jsonb_agg(
+      jsonb_build_object('date', to_char(day_tot.d, 'YYYY-MM-DD'), 'dow', public.dow_label(day_tot.d), 'total', day_tot.tot)
+        || day_vals.vals
+      order by day_tot.d), '[]'::jsonb)
     into v_days
-  from days;
+  from day_tot
+  join day_vals on day_vals.d = day_tot.d;
 
   for r in select value from jsonb_array_elements(v_days) loop
     mk := left(r->>'date', 7);
-    mo := coalesce(v_months->mk, jsonb_build_object('month', mk, 'choi',0,'won',0,'choiCancel',0,'wonCancel',0,
-      'choiTotal',0,'wonTotal',0,'total',0,'choiCount',0,'wonCount',0,'days',0));
-    foreach k in array v_keys loop
-      mo := jsonb_set(mo, array[k], to_jsonb((mo->>k)::int + (r->>k)::int));
-      v_totals := jsonb_set(v_totals, array[k], to_jsonb((v_totals->>k)::int + (r->>k)::int));
+    mo := coalesce(v_months->mk, jsonb_build_object('month', mk, 'days', 0));
+    foreach v_key in array v_keys loop
+      mo := jsonb_set(mo, array[v_key], to_jsonb(coalesce((mo->>v_key)::int, 0) + coalesce((r->>v_key)::int, 0)));
+      v_totals := jsonb_set(v_totals, array[v_key], to_jsonb(coalesce((v_totals->>v_key)::int, 0) + coalesce((r->>v_key)::int, 0)));
     end loop;
-    mo := jsonb_set(mo, '{days}', to_jsonb((mo->>'days')::int + 1));
+    mo := jsonb_set(mo, '{days}', to_jsonb(coalesce((mo->>'days')::int, 0) + 1));
     v_months := jsonb_set(v_months, array[mk], mo);
   end loop;
 
@@ -776,6 +842,7 @@ begin
 
   return jsonb_build_object(
     'unit', 'slot', 'slotMinutes', 20, 'today', to_char(p_today, 'YYYY-MM-DD'),
+    'proIds', to_jsonb(v_pro_ids),
     'days', v_days, 'months', v_months, 'totals', v_totals
   );
 end $$;
@@ -787,7 +854,7 @@ language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   v_today date := public.kr_today();
   v_ws date; v_we date;
-  v_bookings jsonb; v_blocks jsonb; v_cancels jsonb;
+  v_bookings jsonb; v_blocks jsonb; v_cancels jsonb; v_pros jsonb;
   v_total int; v_same int; v_bypro jsonb; v_stats jsonb;
 begin
   if not public.admin_check_pin(p_pin) then
@@ -843,6 +910,21 @@ begin
   ) t;
   v_bypro := coalesce(v_bypro, '{}'::jsonb);
 
+  -- 프로 관리 탭: 숨김(active=false) 프로까지 모두 + 예약·취소 기록 수
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'id', p.id,
+      'name', p.name,
+      'badge', p.badge,
+      'active', p.active,
+      'sort_order', p.sort_order,
+      'weekday_blocks', p.weekday_blocks,
+      'saturday_blocks', p.saturday_blocks,
+      'bookingCount', (select count(*) from public.bookings b where b.pro_id = p.id and not public.is_admin_label(b.name)),
+      'cancelCount', (select count(*) from public.cancellations c where c.pro_id = p.id)
+    ) order by p.sort_order, p.id), '[]'::jsonb)
+    into v_pros
+  from public.pros p;
+
   v_stats := public.lesson_stats(v_today);
 
   return jsonb_build_object(
@@ -856,7 +938,8 @@ begin
     'cancelsTotal', v_total,
     'cancelsSameDay', v_same,
     'cancelsByPro', v_bypro,
-    'lessonStats', v_stats
+    'lessonStats', v_stats,
+    'pros', v_pros
   );
 end $$;
 
@@ -953,7 +1036,9 @@ begin
   if v_name = '' then return public.fail_json('INVALID_NAME', '회원 이름을 입력해 주세요.'); end if;
   if char_length(v_name) > 20 then return public.fail_json('INVALID_NAME', '이름은 20자 이내로 입력해 주세요.'); end if;
   if v_raw4 <> '' and v_last4 !~ '^\d{4}$' then return public.fail_json('INVALID_PHONE', '연락처 뒷 4자리는 숫자 4자리로 입력해 주세요.'); end if;
-  if v_pro = '' then return public.fail_json('INVALID_PRO', '담당 프로를 선택해 주세요.'); end if;
+  if v_pro = '' or not exists(select 1 from public.pros pr where pr.id = v_pro) then
+    return public.fail_json('INVALID_PRO', '담당 프로를 선택해 주세요.');
+  end if;
   if v_date is null then return public.fail_json('INVALID_DATE', '날짜를 선택해 주세요.'); end if;
   if v_time = '' then return public.fail_json('INVALID_TIME', '시간을 선택해 주세요.'); end if;
 
@@ -1255,6 +1340,145 @@ begin
   );
 end $$;
 
+-- ── 프로 관리: 시간 블록 정리·검증 ([{label, from_t, to_t}] → 정리된 jsonb, 잘못되면 null) ──
+create or replace function public.pro_blocks_norm(p_blocks jsonb) returns jsonb
+language plpgsql immutable as $$
+declare
+  v_out jsonb := '[]'::jsonb;
+  v_item jsonb; v_label text; v_from text; v_to text; v_prev_to text := null;
+begin
+  if p_blocks is null or jsonb_typeof(p_blocks) = 'null' then return '[]'::jsonb; end if;
+  if jsonb_typeof(p_blocks) <> 'array' then return null; end if;
+  for v_item in select value from jsonb_array_elements(p_blocks) loop
+    if jsonb_typeof(v_item) <> 'object' then return null; end if;
+    v_label := btrim(regexp_replace(coalesce(v_item->>'label', ''), '\s+', ' ', 'g'));
+    if char_length(v_label) > 20 then return null; end if;
+    v_from := public.norm_time(v_item->>'from_t');
+    v_to := public.norm_time(v_item->>'to_t');
+    if v_from = '' or v_to = '' then return null; end if;
+    if v_to < v_from then return null; end if;
+    if (extract(epoch from (v_to::time - v_from::time))::int % 1200) <> 0 then return null; end if;
+    if v_prev_to is not null and v_from <= v_prev_to then return null; end if;
+    v_prev_to := v_to;
+    v_out := v_out || jsonb_build_array(jsonb_build_object('label', v_label, 'from_t', v_from, 'to_t', v_to));
+  end loop;
+  return v_out;
+end $$;
+
+-- ── 관리자: 프로 추가·수정 (프로 관리) ───────────────────────────────────────
+create or replace function public.admin_save_pro(
+  p_pin text, p_id text, p_name text, p_badge text, p_active boolean,
+  p_sort_order int, p_weekday_blocks jsonb, p_saturday_blocks jsonb
+)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_id text; v_name text; v_badge text; v_sort int;
+  v_wb jsonb; v_sb jsonb; v_created boolean;
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '비밀번호가 올바르지 않습니다.');
+  end if;
+
+  v_name := btrim(regexp_replace(coalesce(p_name, ''), '\s+', ' ', 'g'));
+  if v_name = '' then return public.fail_json('INVALID_NAME', '프로 이름을 입력해 주세요.'); end if;
+  if char_length(v_name) > 20 then return public.fail_json('INVALID_NAME', '프로 이름은 20자 이내로 입력해 주세요.'); end if;
+
+  v_badge := btrim(coalesce(p_badge, ''));
+  if char_length(v_badge) > 10 then return public.fail_json('INVALID_BADGE', '배지는 10자 이내로 입력해 주세요.'); end if;
+
+  v_id := lower(btrim(coalesce(p_id, '')));
+  if v_id <> '' and v_id !~ '^[a-z0-9_]{1,32}$' then
+    return public.fail_json('INVALID_ID', '프로 ID는 영문 소문자·숫자·밑줄(_) 1~32자여야 합니다.');
+  end if;
+  if v_id = '' then
+    loop
+      v_id := 'pro_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 8);
+      exit when not exists(select 1 from public.pros pr where pr.id = v_id);
+    end loop;
+    v_created := true;
+  else
+    v_created := not exists(select 1 from public.pros pr where pr.id = v_id);
+  end if;
+
+  v_wb := public.pro_blocks_norm(coalesce(p_weekday_blocks, '[]'::jsonb));
+  if v_wb is null then
+    return public.fail_json('INVALID_BLOCKS', '평일 시간 블록을 확인해 주세요. 시각은 HH:MM·20분 단위이고, 종료가 시작보다 빠르거나 블록이 겹칠 수 없습니다.');
+  end if;
+  v_sb := public.pro_blocks_norm(coalesce(p_saturday_blocks, '[]'::jsonb));
+  if v_sb is null then
+    return public.fail_json('INVALID_BLOCKS', '토요일 시간 블록을 확인해 주세요. 시각은 HH:MM·20분 단위이고, 종료가 시작보다 빠르거나 블록이 겹칠 수 없습니다.');
+  end if;
+
+  v_sort := coalesce(p_sort_order, 0);
+
+  insert into public.pros(id, name, badge, active, sort_order, weekday_blocks, saturday_blocks)
+  values (v_id, v_name, v_badge, coalesce(p_active, true), v_sort, v_wb, v_sb)
+  on conflict (id) do update set
+    name = excluded.name,
+    badge = excluded.badge,
+    active = excluded.active,
+    sort_order = excluded.sort_order,
+    weekday_blocks = excluded.weekday_blocks,
+    saturday_blocks = excluded.saturday_blocks;
+
+  return jsonb_build_object(
+    'ok', true,
+    'created', v_created,
+    'message', case when v_created
+      then '「' || v_name || '」 프로를 추가했습니다.'
+      else '「' || v_name || '」 프로 정보를 저장했습니다.' end,
+    'pro', jsonb_build_object(
+      'id', v_id, 'name', v_name, 'badge', v_badge, 'active', coalesce(p_active, true),
+      'sort_order', v_sort, 'weekday_blocks', v_wb, 'saturday_blocks', v_sb
+    )
+  );
+end $$;
+
+-- ── 관리자: 프로 삭제 (관리자 PIN 확인 · 프로 관리) ──────────────────────────
+create or replace function public.admin_delete_pro(p_pin text, p_id text)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_id text; v_pro public.pros;
+  v_rest int; v_bookings int; v_future int; v_cancels int; v_blocks int;
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '비밀번호가 올바르지 않습니다.');
+  end if;
+
+  v_id := btrim(coalesce(p_id, ''));
+  select * into v_pro from public.pros pr where pr.id = v_id;
+  if v_pro.id is null then
+    return public.fail_json('NOT_FOUND', '이미 삭제되었거나 없는 프로입니다. 새로고침 후 다시 시도해 주세요.');
+  end if;
+
+  select count(*) into v_rest from public.pros pr where pr.id <> v_id;
+  if v_rest = 0 then
+    return public.fail_json('LAST_PRO', '마지막 남은 프로는 삭제할 수 없습니다. 최소 한 명의 프로는 필요합니다.');
+  end if;
+
+  select count(*) into v_bookings from public.bookings b where b.pro_id = v_id and not public.is_admin_label(b.name);
+  select count(*) into v_future from public.bookings b where b.pro_id = v_id and b.date >= public.kr_today() and not public.is_admin_label(b.name);
+  select count(*) into v_cancels from public.cancellations c where c.pro_id = v_id;
+
+  delete from public.blocked_slots bs where bs.pro_id = v_id;
+  get diagnostics v_blocks = row_count;
+  delete from public.pros pr where pr.id = v_id;
+
+  return jsonb_build_object(
+    'ok', true,
+    'message', '「' || v_pro.name || '」 프로를 삭제했습니다.'
+      || case when (v_bookings + v_cancels) > 0
+           then ' (예약 기록 ' || v_bookings || '건·취소 기록 ' || v_cancels || '건은 통계에서 빠집니다)'
+           else '' end,
+    'deleted', jsonb_build_object(
+      'id', v_id, 'name', v_pro.name, 'badge', v_pro.badge,
+      'bookings', v_bookings, 'futureBookings', v_future, 'cancels', v_cancels, 'blocks', v_blocks
+    )
+  );
+end $$;
+
 -- ── 연동: 회원관리 앱(Apps Script) 자동 출석·즉시 차감 피드 ───────────────────
 -- · admin_config.sync_key 와 같은 p_secret 을 보내야만 읽을 수 있습니다.
 --   (키 값은 공개 저장소에 적지 않습니다. DB 관리자만 아래처럼 한 번 넣습니다.)
@@ -1359,6 +1583,8 @@ revoke all on function public.admin_cancel_lesson(text, jsonb) from public;
 revoke all on function public.admin_add_block(text, jsonb) from public;
 revoke all on function public.admin_remove_block(text, jsonb) from public;
 revoke all on function public.admin_delete_cancellation(text, bigint) from public;
+revoke all on function public.admin_save_pro(text, text, text, text, boolean, int, jsonb, jsonb) from public;
+revoke all on function public.admin_delete_pro(text, text) from public;
 revoke all on function public.lesson_sync_feed(text, date) from public;
 
 grant execute on function public.member_week(text) to anon, authenticated;
@@ -1372,4 +1598,6 @@ grant execute on function public.admin_cancel_lesson(text, jsonb) to anon, authe
 grant execute on function public.admin_add_block(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_remove_block(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_delete_cancellation(text, bigint) to anon, authenticated;
+grant execute on function public.admin_save_pro(text, text, text, text, boolean, int, jsonb, jsonb) to anon, authenticated;
+grant execute on function public.admin_delete_pro(text, text) to anon, authenticated;
 grant execute on function public.lesson_sync_feed(text, date) to anon, authenticated;
