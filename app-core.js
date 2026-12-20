@@ -597,8 +597,7 @@
     adminBookLesson: function (pin, payload) { return rpc('admin_book_lesson', { p_pin: pin, p_payload: payload }); },
     adminCancelLesson: function (pin, payload) { return rpc('admin_cancel_lesson', { p_pin: pin, p_payload: payload }); },
     adminAddBlock: function (pin, payload) { return rpc('admin_add_block', { p_pin: pin, p_payload: payload }); },
-    adminRemoveBlock: function (pin, payload) { return rpc('admin_remove_block', { p_pin: pin, p_payload: payload }); },
-    adminDeleteCancellation: function (pin, id) { return rpc('admin_delete_cancellation', { p_pin: pin, p_id: id }); }
+    adminRemoveBlock: function (pin, payload) { return rpc('admin_remove_block', { p_pin: pin, p_payload: payload }); }
   };
 
   global.LessonCore = {
