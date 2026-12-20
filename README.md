@@ -3,6 +3,15 @@
 구글 시트 + Apps Script로 만들었던 **레슨 예약 앱(최서인·이원 프로)** 을 Supabase(무료 DB)로 옮긴 버전입니다.
 화면·규칙·관리자 기능은 기존 앱(`../lesson-booking/`)과 100% 같게 유지했습니다.
 
+## 라이브 주소 (GitHub Pages)
+
+- **회원 예약**: https://chilpal7878-star.github.io/lake-golf-lesson/
+- **관리자** (PIN `1004`): https://chilpal7878-star.github.io/lake-golf-lesson/?mode=admin
+  (`index.html`이 `admin.html?mode=admin`으로 넘겨줍니다)
+- **QR 코드**: `회원예약-QR-supabase.png` (회원 주소)
+- **Supabase 프로젝트**: `ycwupnkpbkvjnzvpdnex` (ap-northeast-2 서울) · `https://ycwupnkpbkvjnzvpdnex.supabase.co`
+- 호스팅: 이 레포 `main` 브랜치 → GitHub Pages (`.nojekyll`, 정적 서빙)
+
 ## 파일
 
 | 파일 | 설명 |
