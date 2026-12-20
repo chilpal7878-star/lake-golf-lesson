@@ -29,7 +29,7 @@
   var ADMIN_LABELS = ['마감', '휴무', '예약불가'];
   var BLOCK_LABEL = '예약불가';
   var DOW_LABEL = ['일', '월', '화', '수', '목', '금', '토'];
-  var CLOSED_DOW = [0, 1];
+  var DEFAULT_OFF_DAYS = [0, 1];   /* 프로에 휴무 요일 정보가 없을 때 기본값: 일·월 휴무 */
   var REGULAR_CLOSED_LABEL = '정기휴무';
   var OPEN_REASON_RE = /^(임시오픈|오픈|해제|허용|열기)/;
 
@@ -85,6 +85,7 @@
   var PRO_SCHEDULES = {
     choi: {
       id: 'choi', name: '최서인', period: '오전',
+      offDays: [0, 1],
       weekday: [
         { label: '오전', from: '07:00', to: '10:40' },
         { label: '오후', from: '12:00', to: '14:40' },
@@ -98,6 +99,7 @@
     },
     won: {
       id: 'won', name: '이원', period: '오후',
+      offDays: [0, 1],
       weekday: [
         { label: '오후', from: '15:00', to: '22:40' }
       ],
@@ -126,6 +128,20 @@
     return out;
   }
 
+  /* 휴무 요일(0=일 … 6=토 정수 배열) 정리. 값이 없으면 기본 [0,1](일·월),
+     빈 배열 [] 은 '휴무 없음(연중무휴)' 로 그대로 둡니다. */
+  function normalizeOffDays_(v) {
+    if (!v || typeof v !== 'object' || typeof v.length !== 'number') return DEFAULT_OFF_DAYS.slice();
+    var out = [];
+    for (var i = 0; i < v.length; i++) {
+      var n = Number(v[i]);
+      if (isNaN(n) || Math.floor(n) !== n || n < 0 || n > 6) continue;
+      if (out.indexOf(n) < 0) out.push(n);
+    }
+    out.sort(function (a, b) { return a - b; });
+    return out;
+  }
+
   function applyPros_(rawPros) {
     var reg = {}, order = [];
     if (rawPros && rawPros.length) {
@@ -145,6 +161,7 @@
           cancelCount: p.cancelCount === undefined ? 0 : Number(p.cancelCount),
           weekday: normalizeProBlocks_(p.weekday_blocks || p.weekday),
           saturday: normalizeProBlocks_(p.saturday_blocks || p.saturday),
+          offDays: normalizeOffDays_(p.off_days !== undefined && p.off_days !== null ? p.off_days : p.offDays),
           holiday: p.holiday || 'saturday'
         };
         order.push(id);
@@ -157,7 +174,8 @@
         reg[pid] = {
           id: pid, name: pr.name, period: pr.period, badge: pr.period,
           active: true, sort_order: j + 1, bookingCount: 0, cancelCount: 0,
-          weekday: pr.weekday, saturday: pr.saturday, holiday: pr.holiday
+          weekday: pr.weekday, saturday: pr.saturday,
+          offDays: normalizeOffDays_(pr.offDays), holiday: pr.holiday
         };
         order.push(pid);
       }
@@ -292,7 +310,15 @@
     return (dow === 6 || dow === 0) ? 'saturday' : 'weekday';
   }
 
-  function isRegularClosed_(date) { return CLOSED_DOW.indexOf(dowOf_(date)) >= 0; }
+  function isRegularClosed_(date) { return DEFAULT_OFF_DAYS.indexOf(dowOf_(date)) >= 0; }
+
+  /* 프로별 정기휴무 — public.pros.off_days 에 그 요일이 있으면 휴무 */
+  function offDaysOf_(proId) {
+    var pro = proInfo_(proId);
+    if (pro && pro.offDays && typeof pro.offDays.length === 'number') return pro.offDays;
+    return DEFAULT_OFF_DAYS;
+  }
+  function isProOffDay_(proId, date) { return offDaysOf_(proId).indexOf(dowOf_(date)) >= 0; }
 
   function blocksFor_(proId, type) {
     if (type === 'closed') return [];
@@ -442,8 +468,9 @@
   /** 한 프로 · 하루치 예약 현황 (Code.gs buildDayGrid_ 이식) */
   function buildDayGrid_(proId, date, occ, nowKey, blocks) {
     var type = dayTypeFor_(proId, date);
-    var regular = isRegularClosed_(date);
-    if (type === 'closed') return { type: 'closed', regularClosed: regular, opened: false, blocks: [], rests: [], slots: [] };
+    var regular = isProOffDay_(proId, date);
+    var proOffDays = offDaysOf_(proId);
+    if (type === 'closed') return { type: 'closed', regularClosed: regular, offDays: proOffDays, opened: false, blocks: [], rests: [], slots: [] };
 
     blocks = blocks || [];
     var blockList = blocksFor_(proId, type);
@@ -496,6 +523,7 @@
     return {
       type: type,
       regularClosed: regular,
+      offDays: proOffDays,
       opened: openedAny,
       blocks: blockList.map(function (x) { return x.label; }),
       rests: restsFor_(proId, type),
@@ -527,8 +555,7 @@
         date: d.date, dow: d.dow, dowNum: d.dowNum, dateLabel: d.dateLabel,
         isToday: d.date === today,
         isPastDay: d.date < today,
-        holiday: holidayName_(d.date) || '',
-        regularClosed: isRegularClosed_(d.date)
+        holiday: holidayName_(d.date) || ''
       };
     });
 
@@ -559,6 +586,7 @@
           id: pid2, name: pr.name, period: pr.period, badge: pr.badge,
           active: pr.active, sortOrder: pr.sort_order,
           bookingCount: pr.bookingCount, cancelCount: pr.cancelCount,
+          offDays: pr.offDays,
           label: (pr.period ? pr.period + ' · ' : '') + pr.name + ' 프로',
           weekdaySlots: slotsForType_(pid2, 'weekday').length,
           saturdaySlots: slotsForType_(pid2, 'saturday').length,
@@ -678,7 +706,8 @@
         p_active: payload.active !== false,
         p_sort_order: Number(payload.sort_order) || 0,
         p_weekday_blocks: payload.weekday_blocks || [],
-        p_saturday_blocks: payload.saturday_blocks || []
+        p_saturday_blocks: payload.saturday_blocks || [],
+        p_off_days: (payload.off_days !== undefined && payload.off_days !== null) ? payload.off_days : [0, 1]
       });
     },
     adminDeletePro: function (pin, id) { return rpc('admin_delete_pro', { p_pin: pin, p_id: id }); }

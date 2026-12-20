@@ -263,7 +263,7 @@
         <button type="button" class="wk-arrow" id="prevWeek" aria-label="이전 주">‹</button>
         <div class="wk-center">
           <strong id="weekLabel">불러오는 중…</strong>
-          <span id="weekSub">일·월은 정기휴무 · 프로가 연 시간만 예약</span>
+          <span id="weekSub">프로별 정기휴무 · 프로가 연 시간만 예약</span>
         </div>
         <button type="button" class="wk-arrow" id="nextWeek" aria-label="다음 주">›</button>
       </section>
@@ -282,7 +282,7 @@
       한 회원은 두 프로 합산 <b>하루 1회(붙여서 최대 2타임·40분)만 예약 가능</b>합니다.<br>
       붙여서 2타임은 예약 1회로 봅니다. 떨어뜨려 두 번(예: 13:00 한 번 + 14:00 한 번)은 예약할 수 없습니다.<br>
       공휴일은 각 프로의 <b>토요일 시간표</b>로 운영합니다.<br>
-      일요일·월요일은 정기휴무라 기본적으로 예약이 막혀 있고, 프로가 임시로 연 시간만 예약할 수 있습니다.<br>
+      프로마다 정해 둔 <b>휴무 요일</b>은 기본적으로 예약이 막혀 있고, 프로가 임시로 연 시간만 예약할 수 있습니다.<br>
       정시(:00) 시각은 붉은색으로 표시됩니다.<br>
       회색 <b>예약불가</b> 칸은 프로 사정으로 예약을 받지 않는 시간입니다.
     </p>
@@ -306,7 +306,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261220c"></script>
+  <script src="app-core.js?v=20261220d"></script>
   <script>
   (function () {
     'use strict';
@@ -347,6 +347,17 @@
     }
 
     function durationText(n) { return num(n) === 2 ? '40분 (2타임 연속)' : '20분 (1타임)'; }
+
+    /* 휴무 요일(0=일 … 6=토) → '월·일' 같은 글자 */
+    function offDaysLabel(days) {
+      var L = ['일', '월', '화', '수', '목', '금', '토'];
+      var out = [];
+      for (var i = 0; i < (days || []).length; i++) {
+        var n = num(days[i]);
+        if (n >= 0 && n <= 6) out.push(L[n]);
+      }
+      return out.join('·');
+    }
 
     /** 하루 예약 규칙 안내 (서버 설정값을 그대로 사용) */
     function dailyLimitShort() {
@@ -461,7 +472,7 @@
       var openCnt = 0;
       for (var q = 0; q < day.slots.length; q++) if (day.slots[q].s === 'open') openCnt++;
       if (day.regularClosed && !openCnt) {
-        heads = '<div class="day-note">일요일·월요일은 <b>정기휴무</b>입니다. 프로가 임시로 연 시간만 예약할 수 있습니다.</div>';
+        heads = '<div class="day-note">정기휴무일(' + esc(offDaysLabel(day.offDays)) + ')입니다. 프로가 임시로 연 시간만 예약할 수 있습니다.</div>';
       }
       var picked = (selected && selected.times) || [];
       var html = heads;
@@ -516,11 +527,11 @@
         if (i === activeIndex) cls += ' is-on';
         if (d.isPastDay) cls += ' is-past';
         if (d.holiday) cls += ' is-holiday';
-        if (d.regularClosed && !openCnt) cls += ' is-closed';
+        if (day.regularClosed && !openCnt) cls += ' is-closed';
         if (d.holiday || num(d.dowNum) === 0) cls += ' is-red';
         else if (num(d.dowNum) === 6) cls += ' is-blue';
         var badge = d.isPastDay ? '지난 날'
-          : (d.regularClosed
+          : (day.regularClosed
             ? (booked ? booked + '건' : (openCnt ? openCnt + '칸 열림' : '휴무'))
             : (d.holiday ? d.holiday
               : (booked ? booked + '건' : (day.slots.length && !openCnt ? '마감' : '여유'))));
@@ -554,8 +565,8 @@
       $('durRow').innerHTML = buildDurToggle(state.duration);
       $('weekLabel').textContent = state.data.week.label;
       $('weekSub').textContent = state.data.week.index === 0
-        ? '이번 주 · 일·월은 정기휴무 · 프로가 연 시간만 예약'
-        : '일·월은 정기휴무 · 프로가 연 시간만 예약';
+        ? '이번 주 · 프로별 정기휴무 · 프로가 연 시간만 예약'
+        : '프로별 정기휴무 · 프로가 연 시간만 예약';
       $('prevWeek').disabled = !state.data.week.prev;
       $('nextWeek').disabled = !state.data.week.next;
       updateTodayBtn();

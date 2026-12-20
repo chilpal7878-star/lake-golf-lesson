@@ -26,15 +26,16 @@
 - **테이블** (모두 RLS 켜고 정책 없음 → 앱에서 직접 읽기/쓰기 불가, RPC로만 접근)
   - `bookings` — 예약내역 (1칸=1줄, `(pro_id, date, time)` 유니크)
   - `cancellations` — 취소기록 (`same_day` = 당일취소)
-  - `blocked_slots` — 예약불가 / 일·월 임시 오픈 (`pro_id` null = 전체)
+  - `blocked_slots` — 예약불가 / 정기휴무 임시 오픈 (`pro_id` null = 전체)
   - `holidays` — 음력·대체·임시 공휴일 (양력 8개는 함수에 내장)
   - `admin_config` — 관리자 PIN·연동 키 (비공개, `admin_check_pin`·`lesson_sync_feed`로만 확인)
-  - `pros` — 프로 목록과 기본 시간표(`weekday_blocks`·`saturday_blocks` jsonb, `active`·`sort_order`). 회원·관리자 화면의 프로 탭·시간표·통계·차단이 모두 여기서 동적으로 읽습니다.
+  - `pros` — 프로 목록과 기본 시간표(`weekday_blocks`·`saturday_blocks` jsonb, `off_days` 휴무 요일 jsonb, `active`·`sort_order`). 회원·관리자 화면의 프로 탭·시간표·통계·차단이 모두 여기서 동적으로 읽습니다.
 - **RPC** (security definer, anon 실행 허용은 아래 14개만)
   - 회원: `member_week`, `book_lesson`, `cancel_lesson`, `get_my_bookings`
   - 관리자(PIN 확인): `admin_get_data`, `admin_export_all`, `admin_book_lesson`, `admin_cancel_lesson`, `admin_add_block`, `admin_remove_block`, `admin_delete_cancellation`, `admin_save_pro`, `admin_delete_pro`
   - 회원관리 연동(연동 키 확인): `lesson_sync_feed` — 예약(1~2타임)·당일취소 목록을 돌려줍니다. `admin_config.sync_key` 값은 공개 저장소에 적지 않고 DB에만 넣습니다.
-- **프로 관리**: 관리자 `프로 관리` 탭 — 프로 추가·수정(이름, 배지, 평일/토요일 시간 블록, 정렬, 활성)·숨김/다시 보이기·삭제. 삭제는 관리자 비밀번호(4자리)를 먼저 확인하고, 틀리면 삭제하지 않습니다. 숨김은 회원 화면 탭에서만 빠지고 예약·취소 기록과 통계는 남습니다.
+- **프로 관리**: 관리자 `프로 관리` 탭 — 프로 추가·수정(이름, 배지, **휴무 요일 체크박스(월~일)**, 평일/토요일 시간 블록(시간대 라벨은 오전/오후/저녁/종일 드롭다운), 정렬, 활성)·숨김/다시 보이기·삭제. 삭제는 관리자 비밀번호(4자리)를 먼저 확인하고, 틀리면 삭제하지 않습니다. 숨김은 회원 화면 탭에서만 빠지고 예약·취소 기록과 통계는 남습니다.
+- **프로별 휴무 요일** (`public.pros.off_days`, 정수 배열 `0=일 … 6=토`): 새 프로 기본값은 `[0,1]`(일·월 휴무, 기존 최서인·이원과 동일). 체크한 요일은 그 프로만 정기휴무(`CLOSED_DAY`)가 되고, 프로마다 다르게 지정할 수 있습니다(예: 수요일 휴무 · 월·일 오픈). 모두 해제하면 연중무휴(`[]`). 일요일이 휴무가 아니면 토요일 시간 블록으로 운영하고, 관리자의 `[이 시간 열기]` 임시 오픈은 지금처럼 정기휴무 요일에도 예약할 수 있습니다.
 - **취소기록 삭제**: 관리자 `취소기록` 탭 각 카드의 `삭제` → 관리자 비밀번호(4자리) 확인 후 `admin_delete_cancellation`이 취소 기록을 지웁니다. 당일취소를 지우면 회원관리 앱의 자동 차감도 다음 동기화에 복구됩니다.
 - **엑셀 백업**: 관리자 화면 상단 `📥 엑셀 백업` → `골프레슨_백업_YYYY-MM-DD.csv` (UTF-8 BOM, 엑셀에서 한글 안 깨짐). `admin_export_all`이 `bookings`·`cancellations`·`blocked_slots` **전체**를 돌려줍니다.
 - **접속 정보**: `app-core.js` 맨 위 `SUPABASE_URL` · `SUPABASE_ANON_KEY` (공개용 anon 키 — 비밀 아님)
@@ -42,7 +43,7 @@
 
 ## 규칙 (기존과 동일)
 
-- 최서인(오전)·이원(오후) 시간표 20분 단위, 토·공휴일은 토요일 시간표, 일·월 정기휴무(관리자 임시 오픈 가능)
+- 프로별 시간표 20분 단위, 토·일·공휴일은 토요일 시간표, **휴무 요일은 프로마다 다릅니다(기본 일·월, 관리자 임시 오픈 가능)**
 - 하루 1회, 붙여서 최대 2타임(40분), 떨어뜨린 2회 불가, 휴게 경계 넘는 2타임 불가
 - 당일 취소는 예약 타임 수(1타임 1회 · 2타임 2회)만큼 차감(취소기록 `당일`), 사전 취소는 횟수 집계 제외
 - 관리자 `∑ 레슨횟수` = 레슨 + 당일취소(20분 1회), 프로 탭 필터

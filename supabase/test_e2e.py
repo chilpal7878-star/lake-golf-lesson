@@ -68,7 +68,9 @@ base_day20 = next((x for x in (base_d.get('lessonStats') or {}).get('days', []) 
 BASE_DAY20_CHOI_CANCEL = base_day20.get('choiCancel', 0)
 BASE_DAY20_CHOI_TOTAL = base_day20.get('choiTotal', 0)
 BASE_BLOCKS = len(base_d.get('blocks', []))
-print('  baseline: cancels', BASE_CANCELS, 'sameDay', BASE_SAME, 'maxCancelId', BASE_MAX_CANCEL_ID, 'choi', BASE_CHOI)
+BASE_PRO_IDS = [p['id'] for p in base_d.get('pros', [])]
+BASE_ACTIVE_IDS = [p['id'] for p in base_d.get('pros', []) if p.get('active', True)]
+print('  baseline: cancels', BASE_CANCELS, 'sameDay', BASE_SAME, 'maxCancelId', BASE_MAX_CANCEL_ID, 'choi', BASE_CHOI, 'pros', BASE_PRO_IDS)
 
 print('== 1. member_week (empty) ==')
 st, w = rpc('member_week', {'p_week_start': ''})
@@ -266,7 +268,9 @@ for t in ('bookings', 'cancellations', 'blocked_slots', 'admin_config', 'pros'):
 print('== 18. 프로 관리 (public.pros · admin_save_pro · admin_delete_pro) ==')
 st, w = rpc('member_week', {'p_week_start': ''})
 mp = w.get('pros', [])
-check('member_week pros: choi/won active only', [p['id'] for p in mp] == ['choi', 'won'], str([p['id'] for p in mp])[:200])
+mp_ids = [p['id'] for p in mp]
+check('member_week pros: choi/won active first', mp_ids[:2] == ['choi', 'won'], str(mp_ids)[:200])
+check('choi/won off_days = [0,1] (일·월 휴무)', mp[0].get('off_days') == [0, 1] and mp[1].get('off_days') == [0, 1], str([p.get('off_days') for p in mp])[:200])
 check('choi 오전 · blocks unchanged', mp[0]['name'] == '최서인' and mp[0]['badge'] == '오전'
       and [(b['from_t'], b['to_t']) for b in mp[0]['weekday_blocks']] == [('07:00', '10:40'), ('12:00', '14:40'), ('18:00', '21:40')]
       and [(b['from_t'], b['to_t']) for b in mp[0]['saturday_blocks']] == [('09:00', '11:40'), ('13:00', '16:40')], str(mp[0])[:300])
@@ -275,8 +279,8 @@ check('won 오후 · blocks unchanged', mp[1]['name'] == '이원' and mp[1]['bad
       and [(b['from_t'], b['to_t']) for b in mp[1]['saturday_blocks']] == [('12:00', '18:40')], str(mp[1])[:300])
 st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
 ap = d.get('pros', [])
-check('admin_get_data returns all pros with active flag + counts', [p['id'] for p in ap] == ['choi', 'won']
-      and all('active' in p and 'bookingCount' in p and 'cancelCount' in p for p in ap), str(ap)[:200])
+check('admin_get_data returns all pros with active flag + counts', [p['id'] for p in ap][:2] == ['choi', 'won']
+      and all('active' in p and 'bookingCount' in p and 'cancelCount' in p and 'off_days' in p for p in ap), str(ap)[:200])
 
 wb = [{'label': '오전', 'from_t': '08:00', 'to_t': '09:40'}]
 sb = [{'label': '오후', 'from_t': '10:00', 'to_t': '11:40'}]
@@ -288,7 +292,8 @@ check('wrong PIN did not create pro', all(p['name'] != '테스트프로' for p i
 
 r = rpc('admin_save_pro', {'p_pin': '1004', 'p_id': '', 'p_name': '테스트프로', 'p_badge': '종일',
                             'p_active': True, 'p_sort_order': 9, 'p_weekday_blocks': wb, 'p_saturday_blocks': sb})[1]
-check('admin_save_pro (1004) creates pro', r.get('ok') and r.get('created') and r.get('pro', {}).get('id', '').startswith('pro_'), str(r)[:200])
+check('admin_save_pro (1004) creates pro + default off_days [0,1]', r.get('ok') and r.get('created') and r.get('pro', {}).get('id', '').startswith('pro_')
+      and r.get('pro', {}).get('off_days') == [0, 1], str(r)[:240])
 pid = r.get('pro', {}).get('id', '')
 r = rpc('admin_save_pro', {'p_pin': '1004', 'p_id': '', 'p_name': '테스트프로2', 'p_badge': '종일', 'p_active': True,
                             'p_sort_order': 9, 'p_weekday_blocks': [{'label': '오전', 'from_t': '08:00', 'to_t': '09:10'}],
@@ -297,7 +302,7 @@ check('admin_save_pro rejects non-20min blocks', r.get('code') == 'INVALID_BLOCK
 
 st, w = rpc('member_week', {'p_week_start': ''})
 ids = [p['id'] for p in w.get('pros', [])]
-check('new pro appears in member_week pros', ids == ['choi', 'won', pid], str(ids))
+check('new pro appears in member_week pros', pid in ids and ids[:len(BASE_ACTIVE_IDS)] == BASE_ACTIVE_IDS, str(ids))
 
 r = book(pid, '2026-12-23', '08:00', 1, '테스트회원', '1234')
 check('member can book new pro slot', r.get('ok') and r.get('booked', {}).get('proName') == '테스트프로'
@@ -340,9 +345,81 @@ check('pro still exists after wrong-PIN delete', any(p['id'] == pid for p in d.g
 r = rpc('admin_delete_pro', {'p_pin': '1004', 'p_id': pid})[1]
 check('admin_delete_pro (1004) deletes pro', r.get('ok') and r.get('deleted', {}).get('id') == pid, str(r)[:200])
 st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
-check('pro gone after delete; choi/won remain', [p['id'] for p in d.get('pros', [])] == ['choi', 'won'], str([p['id'] for p in d.get('pros', [])]))
+check('pro gone after delete; baseline pros remain', [p['id'] for p in d.get('pros', [])] == BASE_PRO_IDS, str([p['id'] for p in d.get('pros', [])]))
 st, w = rpc('member_week', {'p_week_start': ''})
-check('member_week pros back to choi/won', [p['id'] for p in w.get('pros', [])] == ['choi', 'won'], str([p['id'] for p in w.get('pros', [])]))
+check('member_week pros back to baseline', [p['id'] for p in w.get('pros', [])] == BASE_ACTIVE_IDS, str([p['id'] for p in w.get('pros', [])]))
+
+print('== 18b. 프로별 휴무 요일 off_days (수요일 휴무 · 월/일 오픈) ==')
+wb_t = [{'label': '오전', 'from_t': '08:00', 'to_t': '09:40'}]
+sb_t = [{'label': '오후', 'from_t': '10:00', 'to_t': '11:40'}]
+for bad in ([7], ['3'], [1, 2, 9], 'notarray'):
+    r = rpc('admin_save_pro', {'p_pin': '1004', 'p_id': 'pro_bad_off', 'p_name': '휴무검사', 'p_badge': '종일',
+                                'p_active': True, 'p_sort_order': 9, 'p_weekday_blocks': wb_t,
+                                'p_saturday_blocks': sb_t, 'p_off_days': bad})[1]
+    check(f'invalid off_days {bad!r} -> INVALID_OFF_DAYS', r.get('code') == 'INVALID_OFF_DAYS', str(r)[:160])
+r = rpc('admin_save_pro', {'p_pin': '1004', 'p_id': '', 'p_name': '휴무프로', 'p_badge': '종일', 'p_active': True,
+                            'p_sort_order': 9, 'p_weekday_blocks': wb_t, 'p_saturday_blocks': sb_t, 'p_off_days': [3, 3, 1]})[1]
+check('admin_save_pro off_days dedupe+sort -> [1,3]', r.get('ok') and r.get('pro', {}).get('off_days') == [1, 3], str(r)[:240])
+pid2 = r.get('pro', {}).get('id', '')
+r = rpc('admin_save_pro', {'p_pin': '1004', 'p_id': pid2, 'p_name': '휴무프로', 'p_badge': '종일', 'p_active': True,
+                            'p_sort_order': 9, 'p_weekday_blocks': wb_t, 'p_saturday_blocks': sb_t, 'p_off_days': [3]})[1]
+check('admin_save_pro off_days [3] saved', r.get('ok') and r.get('pro', {}).get('off_days') == [3], str(r)[:200])
+st, w = rpc('member_week', {'p_week_start': '2026-12-21'})
+p2 = [p for p in w.get('pros', []) if p['id'] == pid2]
+check('member_week returns off_days [3]', len(p2) == 1 and p2[0].get('off_days') == [3], str(p2)[:200])
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': '2026-12-21'})
+p2a = [p for p in d.get('pros', []) if p['id'] == pid2]
+check('admin_get_data returns off_days [3]', len(p2a) == 1 and p2a[0].get('off_days') == [3], str(p2a)[:200])
+r = book(pid2, '2026-12-23', '08:00', 1, '테스트회원', '1234')
+check('per-pro off: Wed 12-23 -> CLOSED_DAY (mentions 정기휴무)', r.get('code') == 'CLOSED_DAY' and '정기휴무' in r.get('message', ''), str(r)[:220])
+r = book(pid2, '2026-12-21', '08:00', 1, '테스트회원', '1234')
+check('per-pro off: Mon 12-21 bookable (open for this pro)', r.get('ok'), str(r)[:240])
+if r.get('ok'):
+    rc = rpc('cancel_lesson', {'p_payload': {'pro': pid2, 'date': '2026-12-21', 'time': '08:00',
+                                               'name': '테스트회원', 'last4': '1234'}})[1]
+    check('per-pro off: Mon cancel ok', rc.get('ok'), str(rc)[:160])
+r = book(pid2, '2026-12-27', '10:00', 1, '테스트회원', '1234')
+check('per-pro off: Sun 12-27 bookable (saturday blocks)', r.get('ok'), str(r)[:240])
+if r.get('ok'):
+    rc = rpc('cancel_lesson', {'p_payload': {'pro': pid2, 'date': '2026-12-27', 'time': '10:00',
+                                               'name': '테스트회원', 'last4': '1234'}})[1]
+    check('per-pro off: Sun cancel ok', rc.get('ok'), str(rc)[:160])
+r = book(pid2, '2026-12-27', '08:00', 1, '김철수', '5555')
+check('per-pro off: Sun uses saturday blocks (08:00 -> INVALID_TIME)', r.get('code') == 'INVALID_TIME', str(r)[:200])
+r = book('choi', '2026-12-23', '07:00', 1, '김철수', '5555')
+check('per-pro off: choi Wed unaffected (bookable)', r.get('ok'), str(r)[:200])
+if r.get('ok'):
+    rpc('cancel_lesson', {'p_payload': {'pro': 'choi', 'date': '2026-12-23', 'time': '07:00',
+                                         'name': '김철수', 'last4': '5555'}})
+r = rpc('admin_book_lesson', {'p_pin': '1004', 'p_payload': {'pro': pid2, 'date': '2026-12-23', 'time': '08:00',
+                                                             'duration': 1, 'name': '정하늘', 'last4': ''}})[1]
+check('per-pro off: admin proxy on off day ok + 정기휴무 note', r.get('ok') and '정기휴무' in r.get('message', ''), str(r)[:240])
+rpc('admin_cancel_lesson', {'p_pin': '1004', 'p_payload': {'pro': pid2, 'date': '2026-12-23', 'time': '08:00'}})
+r = rpc('admin_add_block', {'p_pin': '1004', 'p_payload': {'date': '2026-12-23', 'pro': pid2, 'open': True,
+                                                             'allDay': False, 'start': '08:00', 'end': '08:00', 'reason': '보강'}})[1]
+check('per-pro off: open override added', r.get('ok'), str(r)[:160])
+obid = r.get('block', {}).get('id')
+r = book(pid2, '2026-12-23', '08:00', 1, '박영희', '7777')
+check('per-pro off: opened off-day slot bookable', r.get('ok'), str(r)[:200])
+if r.get('ok'):
+    rpc('cancel_lesson', {'p_payload': {'pro': pid2, 'date': '2026-12-23', 'time': '08:00',
+                                         'name': '박영희', 'last4': '7777'}})
+if obid:
+    rpc('admin_remove_block', {'p_pin': '1004', 'p_payload': {'row': obid, 'date': '2026-12-23'}})
+r = book(pid2, '2026-12-23', '08:00', 1, '테스트회원', '1234')
+check('per-pro off: off again after removing open override -> CLOSED_DAY', r.get('code') == 'CLOSED_DAY', str(r)[:200])
+r = rpc('admin_save_pro', {'p_pin': '1004', 'p_id': pid2, 'p_name': '휴무프로', 'p_badge': '종일', 'p_active': True,
+                            'p_sort_order': 9, 'p_weekday_blocks': wb_t, 'p_saturday_blocks': sb_t, 'p_off_days': []})[1]
+check('off_days [] saved (연중무휴)', r.get('ok') and r.get('pro', {}).get('off_days') == [], str(r)[:200])
+r = book(pid2, '2026-12-23', '08:00', 1, '테스트회원', '1234')
+check('off_days []: Wed bookable', r.get('ok'), str(r)[:200])
+if r.get('ok'):
+    rpc('cancel_lesson', {'p_payload': {'pro': pid2, 'date': '2026-12-23', 'time': '08:00',
+                                         'name': '테스트회원', 'last4': '1234'}})
+r = rpc('admin_delete_pro', {'p_pin': '1004', 'p_id': pid2})[1]
+check('admin_delete_pro off-day test pro (1004)', r.get('ok') and r.get('deleted', {}).get('id') == pid2, str(r)[:200])
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
+check('pros back to baseline after off-day test', [p['id'] for p in d.get('pros', [])] == BASE_PRO_IDS, str([p['id'] for p in d.get('pros', [])]))
 
 print('== 19. cleanup — leave the DB as found (only baseline data) ==')
 # cancel the leftover 김철수 booking (2026-12-22 13:00) so no test booking remains
@@ -365,7 +442,7 @@ check('cleanup: cancels back to baseline', d.get('cancelsTotal') == BASE_CANCELS
 st, dw = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': '2026-12-21'})
 check('cleanup: no test bookings left', all(b.get('name') not in ('김철수', '테스트회원', '정하늘', '박영희') for b in dw.get('bookings', [])), str(dw.get('bookings'))[:200])
 check('cleanup: blocks back to baseline', len(d.get('blocks', [])) == BASE_BLOCKS, str(d.get('blocks'))[:200])
-check('cleanup: pros are choi/won', [p['id'] for p in d.get('pros', [])] == ['choi', 'won'], str([p['id'] for p in d.get('pros', [])]))
+check('cleanup: pros back to baseline', [p['id'] for p in d.get('pros', [])] == BASE_PRO_IDS, str([p['id'] for p in d.get('pros', [])]))
 
 print()
 print(f'RESULT: {PASS} passed, {FAIL} failed, {SKIP} skipped')

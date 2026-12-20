@@ -10,6 +10,8 @@
 --    (연동 키 admin_config.sync_key 값은 공개 저장소에 적지 않고 DB에만 저장합니다.)
 --  · v3(2026-12-20): 프로 관리(public.pros) 추가 — 프로 추가·수정·숨김·삭제(PIN 확인).
 --    시간표·예약·통계·차단이 pros 테이블을 동적으로 읽습니다.
+--  · v4(2026-12-20): 프로별 휴무 요일 public.pros.off_days (0=일 … 6=토, 기본 [0,1] = 일·월 휴무).
+--    정기휴무 판정이 프로마다 달라집니다(is_pro_off_day). 관리자 임시 오픈은 그대로 가능.
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -74,8 +76,14 @@ create table if not exists public.pros (
   sort_order int not null default 0,
   weekday_blocks jsonb not null default '[]'::jsonb,
   saturday_blocks jsonb not null default '[]'::jsonb,
+  off_days jsonb not null default '[0,1]'::jsonb,
   created_at timestamptz not null default now()
 );
+
+-- v4 마이그레이션: 이미 있는 테이블에 off_days 열 추가 (기존 행은 기본값 [0,1] = 일·월 휴무)
+alter table public.pros add column if not exists off_days jsonb not null default '[0,1]'::jsonb;
+update public.pros set off_days = '[0,1]'::jsonb
+ where off_days is null or jsonb_typeof(off_days) <> 'array';
 
 alter table public.bookings      enable row level security;
 alter table public.cancellations enable row level security;
@@ -93,14 +101,20 @@ insert into public.admin_config(key, value) values ('admin_pin', '1004')
 on conflict (key) do nothing;
 
 -- 프로 기본값: 기존 Code.gs PRO_SCHEDULES(최서인·이원)와 같은 시간 블록
-insert into public.pros(id, name, badge, active, sort_order, weekday_blocks, saturday_blocks) values
+insert into public.pros(id, name, badge, active, sort_order, weekday_blocks, saturday_blocks, off_days) values
   ('choi', '최서인', '오전', true, 1,
    '[{"label":"오전","from_t":"07:00","to_t":"10:40"},{"label":"오후","from_t":"12:00","to_t":"14:40"},{"label":"저녁","from_t":"18:00","to_t":"21:40"}]'::jsonb,
-   '[{"label":"오전","from_t":"09:00","to_t":"11:40"},{"label":"오후","from_t":"13:00","to_t":"16:40"}]'::jsonb),
+   '[{"label":"오전","from_t":"09:00","to_t":"11:40"},{"label":"오후","from_t":"13:00","to_t":"16:40"}]'::jsonb,
+   '[0,1]'::jsonb),
   ('won', '이원', '오후', true, 2,
    '[{"label":"오후","from_t":"15:00","to_t":"22:40"}]'::jsonb,
-   '[{"label":"오후","from_t":"12:00","to_t":"18:40"}]'::jsonb)
+   '[{"label":"오후","from_t":"12:00","to_t":"18:40"}]'::jsonb,
+   '[0,1]'::jsonb)
 on conflict (id) do nothing;
+
+-- 기존 프로(choi·won)는 일·월 휴무를 그대로 유지합니다. (값이 비정상일 때만 기본값으로 채움)
+update public.pros set off_days = '[0,1]'::jsonb
+ where id in ('choi', 'won') and (off_days is null or jsonb_typeof(off_days) <> 'array');
 
 insert into public.holidays(date, name) values
   ('2026-12-25', '성탄절'),
@@ -328,6 +342,45 @@ language sql immutable as $$
   select extract(dow from p_date)::int in (0, 1)
 $$;
 
+-- 프로별 정기휴무 여부 — public.pros.off_days 에 그 요일(0=일 … 6=토)이 들어 있으면 true.
+create or replace function public.is_pro_off_day(p_pro text, p_date date) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce((
+    select exists(
+      select 1
+      from jsonb_array_elements_text(
+        case when jsonb_typeof(pr.off_days) = 'array' then pr.off_days else '[0,1]'::jsonb end
+      ) e
+      where e ~ '^[0-6]$' and e::int = extract(dow from p_date)::int
+    )
+    from public.pros pr
+    where pr.id = coalesce(p_pro, '')
+  ), extract(dow from p_date)::int in (0, 1))
+$$;
+
+-- 휴무 요일 입력 정리·검증: int 0..6 만 허용, 중복 제거·오름차순 정렬. 잘못되면 null.
+-- (null / JSON null → 기본 '[0,1]', 빈 배열 [] → 휴무 없음(연중무휴))
+create or replace function public.pro_off_days_norm(p_days jsonb) returns jsonb
+language plpgsql immutable as $$
+declare
+  v_nums int[] := '{}';
+  v_elem jsonb;
+  v_txt text;
+begin
+  if p_days is null or jsonb_typeof(p_days) = 'null' then return '[0,1]'::jsonb; end if;
+  if jsonb_typeof(p_days) <> 'array' then return null; end if;
+  for v_elem in select value from jsonb_array_elements(p_days) loop
+    if jsonb_typeof(v_elem) <> 'number' then return null; end if;
+    v_txt := v_elem #>> '{}';
+    if v_txt !~ '^[0-6]$' then return null; end if;
+    v_nums := array_append(v_nums, v_txt::int);
+  end loop;
+  select coalesce(array_agg(x order by x), '{}'::int[]) into v_nums
+    from (select distinct unnest(v_nums) as x) t;
+  if coalesce(array_length(v_nums, 1), 0) = 0 then return '[]'::jsonb; end if;
+  return (select jsonb_agg(x order by x) from unnest(v_nums) x);
+end $$;
+
 -- 2타임 연속 예약이 가능한 '시작' 칸인지 (p_idx 는 0부터)
 create or replace function public.is_two_start(p_pro text, p_type text, p_idx int) returns boolean
 language sql stable as $$
@@ -436,7 +489,8 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object(
       'id', p.id, 'name', p.name, 'badge', p.badge,
       'weekday_blocks', p.weekday_blocks,
-      'saturday_blocks', p.saturday_blocks
+      'saturday_blocks', p.saturday_blocks,
+      'off_days', coalesce(p.off_days, '[0,1]'::jsonb)
     ) order by p.sort_order, p.id), '[]'::jsonb)
     into v_pros
   from public.pros p
@@ -488,7 +542,7 @@ begin
     return public.fail_json('CLOSED_DAY',
       case when public.holiday_name(v_date) <> ''
         then to_char(v_date, 'YYYY-MM-DD') || '(' || public.holiday_name(v_date) || ')은 ' || public.pro_name(v_pro) || ' 프로 레슨이 없습니다.'
-        else '일요일·월요일은 휴무입니다.' end);
+        else public.pro_name(v_pro) || ' 프로 레슨이 없습니다.' end);
   end if;
 
   v_slots := public.slots_for_type(v_pro, v_type);
@@ -554,8 +608,8 @@ begin
         || ' 새로고침 후 다른 시간을 선택해 주세요.';
       return public.fail_json('BLOCKED', v_msg);
     end if;
-    if public.is_regular_closed(v_date) and not coalesce((v_st->>'opened')::boolean, false) then
-      return public.fail_json('CLOSED_DAY', public.dow_label(v_date) || '요일은 정기휴무입니다. 프로가 임시로 연 시간만 예약할 수 있습니다.');
+    if public.is_pro_off_day(v_pro, v_date) and not coalesce((v_st->>'opened')::boolean, false) then
+      return public.fail_json('CLOSED_DAY', public.dow_label(v_date) || '요일은 ' || public.pro_name(v_pro) || ' 프로 정기휴무입니다. 프로가 임시로 연 시간만 예약할 수 있습니다.');
     end if;
   end loop;
 
@@ -919,6 +973,7 @@ begin
       'sort_order', p.sort_order,
       'weekday_blocks', p.weekday_blocks,
       'saturday_blocks', p.saturday_blocks,
+      'off_days', coalesce(p.off_days, '[0,1]'::jsonb),
       'bookingCount', (select count(*) from public.bookings b where b.pro_id = p.id and not public.is_admin_label(b.name)),
       'cancelCount', (select count(*) from public.cancellations c where c.pro_id = p.id)
     ) order by p.sort_order, p.id), '[]'::jsonb)
@@ -1047,7 +1102,7 @@ begin
     return public.fail_json('CLOSED_DAY',
       case when public.holiday_name(v_date) <> ''
         then to_char(v_date, 'YYYY-MM-DD') || '(' || public.holiday_name(v_date) || ')은 ' || public.pro_name(v_pro) || ' 프로 레슨이 없습니다.'
-        else '일요일·월요일은 휴무입니다.' end);
+        else public.pro_name(v_pro) || ' 프로 레슨이 없습니다.' end);
   end if;
 
   v_slots := public.slots_for_type(v_pro, v_type);
@@ -1088,7 +1143,7 @@ begin
   end loop;
 
   v_st0 := public.slot_state(v_blocks, v_pro, v_date_s, v_times[1]);
-  v_reg_note := case when public.is_regular_closed(v_date) and not coalesce((v_st0->>'opened')::boolean, false)
+  v_reg_note := case when public.is_pro_off_day(v_pro, v_date) and not coalesce((v_st0->>'opened')::boolean, false)
     then ' (정기휴무 시간에 넣은 대리 예약)' else '' end;
 
   begin
@@ -1366,15 +1421,18 @@ begin
 end $$;
 
 -- ── 관리자: 프로 추가·수정 (프로 관리) ───────────────────────────────────────
+-- v4: p_off_days 추가(기본 '[0,1]' = 일·월 휴무). 이전 8인자 버전은 시그니처가 달라 먼저 지웁니다.
+drop function if exists public.admin_save_pro(text, text, text, text, boolean, int, jsonb, jsonb);
 create or replace function public.admin_save_pro(
   p_pin text, p_id text, p_name text, p_badge text, p_active boolean,
-  p_sort_order int, p_weekday_blocks jsonb, p_saturday_blocks jsonb
+  p_sort_order int, p_weekday_blocks jsonb, p_saturday_blocks jsonb,
+  p_off_days jsonb default '[0,1]'::jsonb
 )
 returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_id text; v_name text; v_badge text; v_sort int;
-  v_wb jsonb; v_sb jsonb; v_created boolean;
+  v_wb jsonb; v_sb jsonb; v_od jsonb; v_created boolean;
 begin
   if not public.admin_check_pin(p_pin) then
     return public.fail_json('UNAUTHORIZED', '비밀번호가 올바르지 않습니다.');
@@ -1410,17 +1468,23 @@ begin
     return public.fail_json('INVALID_BLOCKS', '토요일 시간 블록을 확인해 주세요. 시각은 HH:MM·20분 단위이고, 종료가 시작보다 빠르거나 블록이 겹칠 수 없습니다.');
   end if;
 
+  v_od := public.pro_off_days_norm(coalesce(p_off_days, '[0,1]'::jsonb));
+  if v_od is null then
+    return public.fail_json('INVALID_OFF_DAYS', '휴무 요일은 월~일 중 해당하는 요일(0=일 … 6=토)만 보낼 수 있습니다.');
+  end if;
+
   v_sort := coalesce(p_sort_order, 0);
 
-  insert into public.pros(id, name, badge, active, sort_order, weekday_blocks, saturday_blocks)
-  values (v_id, v_name, v_badge, coalesce(p_active, true), v_sort, v_wb, v_sb)
+  insert into public.pros(id, name, badge, active, sort_order, weekday_blocks, saturday_blocks, off_days)
+  values (v_id, v_name, v_badge, coalesce(p_active, true), v_sort, v_wb, v_sb, v_od)
   on conflict (id) do update set
     name = excluded.name,
     badge = excluded.badge,
     active = excluded.active,
     sort_order = excluded.sort_order,
     weekday_blocks = excluded.weekday_blocks,
-    saturday_blocks = excluded.saturday_blocks;
+    saturday_blocks = excluded.saturday_blocks,
+    off_days = excluded.off_days;
 
   return jsonb_build_object(
     'ok', true,
@@ -1430,7 +1494,7 @@ begin
       else '「' || v_name || '」 프로 정보를 저장했습니다.' end,
     'pro', jsonb_build_object(
       'id', v_id, 'name', v_name, 'badge', v_badge, 'active', coalesce(p_active, true),
-      'sort_order', v_sort, 'weekday_blocks', v_wb, 'saturday_blocks', v_sb
+      'sort_order', v_sort, 'weekday_blocks', v_wb, 'saturday_blocks', v_sb, 'off_days', v_od
     )
   );
 end $$;
@@ -1583,7 +1647,7 @@ revoke all on function public.admin_cancel_lesson(text, jsonb) from public;
 revoke all on function public.admin_add_block(text, jsonb) from public;
 revoke all on function public.admin_remove_block(text, jsonb) from public;
 revoke all on function public.admin_delete_cancellation(text, bigint) from public;
-revoke all on function public.admin_save_pro(text, text, text, text, boolean, int, jsonb, jsonb) from public;
+revoke all on function public.admin_save_pro(text, text, text, text, boolean, int, jsonb, jsonb, jsonb) from public;
 revoke all on function public.admin_delete_pro(text, text) from public;
 revoke all on function public.lesson_sync_feed(text, date) from public;
 
@@ -1598,6 +1662,6 @@ grant execute on function public.admin_cancel_lesson(text, jsonb) to anon, authe
 grant execute on function public.admin_add_block(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_remove_block(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_delete_cancellation(text, bigint) to anon, authenticated;
-grant execute on function public.admin_save_pro(text, text, text, text, boolean, int, jsonb, jsonb) to anon, authenticated;
+grant execute on function public.admin_save_pro(text, text, text, text, boolean, int, jsonb, jsonb, jsonb) to anon, authenticated;
 grant execute on function public.admin_delete_pro(text, text) to anon, authenticated;
 grant execute on function public.lesson_sync_feed(text, date) to anon, authenticated;

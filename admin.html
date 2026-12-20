@@ -237,8 +237,11 @@
     .pro-block-line .pbl-label{flex:none;min-width:30px;font-weight:800;color:var(--green);}
     .pro-block-actions{display:flex;gap:6px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap;}
     .pro-row{display:flex;align-items:center;gap:3px;margin-bottom:5px;}
-    .pro-row input{height:40px;font-size:13px;padding:0 7px;border:1px solid var(--line);border-radius:10px;font-family:inherit;background:#fff;color:var(--ink);min-width:0;}
-    .pro-row .prow-label{flex:.62;padding:0 5px;font-size:12.5px;}
+    .pro-row input,.pro-row select{height:40px;font-size:13px;padding:0 7px;border:1px solid var(--line);border-radius:10px;font-family:inherit;background:#fff;color:var(--ink);min-width:0;}
+    .pro-row .prow-label{flex:.62;padding:0 18px 0 6px;font-size:12.5px;font-weight:800;
+      -webkit-appearance:none;appearance:none;
+      background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238A958D' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-repeat:no-repeat;background-position:right 6px center;}
     .pro-row .prow-from,.pro-row .prow-to{flex:1.2;padding:0 3px 0 6px;}
     .pro-row input::-webkit-calendar-picker-indicator{padding:0;margin-left:0;width:13px;height:13px;opacity:.6;}
     .pro-row .pro-row-del{flex:none;width:34px;height:40px;border:1px solid #F0C9C5;background:#FFF6F5;color:var(--danger);border-radius:10px;font-size:13px;font-weight:800;}
@@ -246,6 +249,16 @@
     .pro-badge-chips button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 10px;font-size:11.5px;font-weight:800;color:var(--ink-2);}
     .pro-badge-chips button:active{background:var(--green-soft);}
     .pro-add-row{margin-top:4px !important;}
+    .pro-off-line{display:flex;align-items:baseline;gap:6px;margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);font-size:11.5px;font-weight:700;color:var(--ink-2);}
+    .pro-off-line .po-k{flex:none;color:var(--muted);font-weight:800;font-size:10.5px;width:42px;}
+    .pro-off-line b{font-weight:800;color:var(--danger);}
+    .pro-off-line.is-none b{color:var(--muted);}
+    .off-days{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-top:2px;}
+    .off-pill{position:relative;display:block;cursor:pointer;-webkit-tap-highlight-color:transparent;}
+    .off-pill input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;}
+    .off-pill span{display:flex;align-items:center;justify-content:center;height:42px;border:1px solid var(--line);border-radius:11px;background:#fff;font-size:13.5px;font-weight:800;color:var(--ink-2);transition:background .12s,color .12s,border-color .12s;}
+    .off-pill input:checked + span{background:var(--green);border-color:var(--green);color:#fff;box-shadow:0 3px 9px rgba(30,107,70,.24);}
+    .off-pill input:focus-visible + span{outline:2px solid var(--green);outline-offset:2px;}
 
     /* ── 입력 ── */
     .field{margin-bottom:9px;}
@@ -368,7 +381,7 @@
           <button type="button" class="wk-arrow" id="prevWeek" aria-label="이전 주">‹</button>
           <div class="wk-center">
             <strong id="weekLabel">불러오는 중…</strong>
-            <span id="weekSub">일·월은 정기휴무 · 프로가 연 시간만 예약</span>
+            <span id="weekSub">프로별 정기휴무 · 프로가 연 시간만 예약</span>
           </div>
           <button type="button" class="wk-arrow" id="nextWeek" aria-label="다음 주">›</button>
         </section>
@@ -383,7 +396,7 @@
         <div class="help-item"><span class="help-key">빈 칸</span><span class="help-desc">누르면 <b>대리 예약</b> 또는 <b>이 시간 막기</b></span></div>
         <div class="help-item"><span class="help-key">예약된 칸</span><span class="help-desc">누르면 <b>관리자 취소</b></span></div>
         <div class="help-item"><span class="help-key gray">회색 칸</span><span class="help-desc">누르면 <b>차단 해제</b></span></div>
-        <div class="help-item"><span class="help-key gold">일·월 휴무</span><span class="help-desc"><b>[이 시간 열기]</b>로 회원에게 오픈</span></div>
+        <div class="help-item"><span class="help-key gold">정기휴무</span><span class="help-desc"><b>[이 시간 열기]</b>로 회원에게 오픈</span></div>
       </div>
     </section>
 
@@ -391,7 +404,7 @@
       <div class="sec-title"><h2>예약불가 관리</h2><span id="blockCount"></span></div>
       <div class="seg" id="blockModeSeg">
         <button type="button" class="seg-btn is-on" data-bmode="block">차단 추가</button>
-        <button type="button" class="seg-btn" data-bmode="open">일·월 임시 오픈</button>
+        <button type="button" class="seg-btn" data-bmode="open">정기휴무 임시 오픈</button>
       </div>
       <div class="box" id="blockForm">
         <h3 id="blkFormTitle">새로 막기</h3>
@@ -456,6 +469,7 @@
       <div class="help-box" aria-label="프로 관리 안내" style="margin-top:12px">
         <p class="help-box-title"><i>💡</i>프로 관리 안내</p>
         <div class="help-item"><span class="help-key">추가·수정</span><span class="help-desc">이름·배지·평일/토요일 시간 블록을 바꾸면 회원 화면과 관리자 시간표에 <b>바로</b> 반영됩니다.</span></div>
+        <div class="help-item"><span class="help-key">휴무 요일</span><span class="help-desc">프로마다 다른 <b>휴무 요일(월~일)</b>을 체크합니다. 체크한 요일은 그 프로만 정기휴무가 되고 [이 시간 열기]로 임시 오픈할 수 있습니다. 모두 해제하면 연중무휴입니다.</span></div>
         <div class="help-item"><span class="help-key gray">숨김</span><span class="help-desc">회원 화면 탭에서만 빠집니다. 예약·취소 기록과 레슨횟수 통계는 그대로 남습니다.</span></div>
         <div class="help-item"><span class="help-key gold">삭제</span><span class="help-desc">관리자 비밀번호(4자리)를 확인한 뒤 완전히 지웁니다. 기록을 남기려면 <b>숨김</b>을 쓰세요.</span></div>
       </div>
@@ -490,7 +504,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261220c"></script>
+  <script src="app-core.js?v=20261220d"></script>
   <script>
   (function () {
     'use strict';
@@ -800,7 +814,7 @@
       var openCnt = 0;
       for (var q = 0; q < day.slots.length; q++) if (day.slots[q].s === 'open') openCnt++;
       if (day.regularClosed && !openCnt) {
-        heads = '<div class="day-note">일요일·월요일은 <b>정기휴무</b>입니다. 칸을 누르면 <b>[이 시간 열기]</b>로 회원에게 열어 줄 수 있습니다.</div>';
+        heads = '<div class="day-note">정기휴무일(' + esc(offDaysLabel(day.offDays)) + ')입니다. 칸을 누르면 <b>[이 시간 열기]</b>로 회원에게 열어 줄 수 있습니다.</div>';
       }
       var html = heads, blockAt = -1;
       for (var i = 0; i < day.slots.length; i++) {
@@ -856,11 +870,11 @@
         if (i === activeIndex) cls += ' is-on';
         if (d.isPastDay) cls += ' is-past';
         if (d.holiday) cls += ' is-holiday';
-        if (d.regularClosed && !openCnt) cls += ' is-closed';
+        if (day.regularClosed && !openCnt) cls += ' is-closed';
         if (d.holiday || num(d.dowNum) === 0) cls += ' is-red';
         else if (num(d.dowNum) === 6) cls += ' is-blue';
         var badge = d.isPastDay ? '지난 날'
-          : (d.regularClosed
+          : (day.regularClosed
             ? (booked ? booked + '건' : (openCnt ? openCnt + '칸 열림' : '휴무'))
             : (d.holiday ? d.holiday
               : (booked ? booked + '건' : (day.slots.length && !openCnt ? '마감' : '여유'))));
@@ -900,8 +914,8 @@
       $('dayTabs').innerHTML = buildDayTabs(state.data, state.pro, state.dayIndex);
       $('weekLabel').textContent = state.data.week.label;
       $('weekSub').textContent = state.data.week.index === 0
-        ? '이번 주 · 일·월은 정기휴무 · 프로가 연 시간만 예약'
-        : '일·월은 정기휴무 · 프로가 연 시간만 예약';
+        ? '이번 주 · 프로별 정기휴무 · 프로가 연 시간만 예약'
+        : '프로별 정기휴무 · 프로가 연 시간만 예약';
       $('prevWeek').disabled = !state.data.week.prev;
       $('nextWeek').disabled = !state.data.week.next;
       updateTodayBtn();
@@ -936,10 +950,10 @@
       if (!$('blkDate').value && state.data) $('blkDate').value = state.data.today;
       el.innerHTML = list.length
         ? list.map(blockCard).join('')
-        : '<div class="empty"><b>막아 둔 시간이 없습니다</b>필요할 때 위에서 추가하거나, 일·월을 임시 오픈할 수 있습니다.</div>';
+        : '<div class="empty"><b>막아 둔 시간이 없습니다</b>필요할 때 위에서 추가하거나, 정기휴무를 임시 오픈할 수 있습니다.</div>';
     }
 
-    /* 차단 추가 ↔ 일·월 임시 오픈 모드 */
+    /* 차단 추가 ↔ 정기휴무 임시 오픈 모드 */
     function setBlockMode(mode) {
       state.blockMode = mode === 'open' ? 'open' : 'block';
       var isOpen = state.blockMode === 'open';
@@ -951,9 +965,9 @@
         }
       }
       if (!$('blkFormTitle')) return;
-      $('blkFormTitle').textContent = isOpen ? '일·월 임시 오픈 (이 시간 열기)' : '새로 막기';
+      $('blkFormTitle').textContent = isOpen ? '정기휴무 임시 오픈 (이 시간 열기)' : '새로 막기';
       $('blkFormHint').innerHTML = isOpen
-        ? '일·월 정기휴무나 막아 둔 시간을 <b>이 시간만</b> 엽니다. 저장하면 회원 화면에 바로 예약 가능으로 보입니다. (종일을 고르면 그날 전체)'
+        ? '프로의 정기휴무일이나 막아 둔 시간을 <b>이 시간만</b> 엽니다. 저장하면 회원 화면에 바로 예약 가능으로 보입니다. (종일을 고르면 그날 전체)'
         : '그 날짜·프로의 시간을 회원 화면에서 회색 \'예약불가\'로 막습니다.';
       $('blkReason').placeholder = isOpen ? '예: 보강 (비워도 됨)' : '예: 외부일정';
       $('blkAdd').textContent = isOpen ? '임시 오픈 추가' : '예약불가 추가';
@@ -1382,6 +1396,30 @@
       return out;
     }
 
+    /* 휴무 요일(0=일 … 6=토) → '월·일' 같은 글자. 없으면 빈 문자열 */
+    function offDaysLabel(days) {
+      var L = ['일', '월', '화', '수', '목', '금', '토'];
+      var out = [];
+      for (var i = 0; i < (days || []).length; i++) {
+        var n = Number(days[i]);
+        if (isNaN(n) || Math.floor(n) !== n || n < 0 || n > 6) continue;
+        if (out.indexOf(L[n]) < 0) out.push(L[n]);
+      }
+      return out.join('·');
+    }
+
+    function collectProOffDays() {
+      var el = $('proOffDays');
+      var out = [];
+      if (!el) return out;
+      var boxes = el.getElementsByTagName('input');
+      for (var i = 0; i < boxes.length; i++) {
+        if (boxes[i].checked) out.push(Number(boxes[i].value));
+      }
+      out.sort(function (a, b) { return a - b; });
+      return out;
+    }
+
     function proCardHtml(p) {
       var hidden = p.active === false;
       var lines = '';
@@ -1402,6 +1440,9 @@
       }
       lines += blockLines(p.weekdayBlocks, '평일');
       lines += blockLines(p.saturdayBlocks, '토요일');
+      var offLabel = offDaysLabel(p.offDays);
+      lines += '<div class="pro-off-line' + (offLabel ? '' : ' is-none') + '">'
+        + '<span class="po-k">휴무 요일</span><b>' + (offLabel ? esc(offLabel) + ' 휴무' : '없음 (연중무휴)') + '</b></div>';
       var counts = '';
       if (num(p.bookingCount) || num(p.cancelCount)) {
         counts = '<div class="card-line" style="color:var(--muted);font-size:11px">예약 기록 ' + num(p.bookingCount) + '건 · 취소 기록 ' + num(p.cancelCount) + '건</div>';
@@ -1451,8 +1492,15 @@
 
     function proRowHtml(b) {
       b = b || {};
+      var cur = String(b.label || '').replace(/\s+/g, ' ').trim();
+      var opts = ['오전', '오후', '저녁', '종일'];
+      if (cur && opts.indexOf(cur) < 0) opts.push(cur);   /* 기존에 저장된 다른 라벨도 그대로 유지 */
+      var optHtml = '';
+      for (var i = 0; i < opts.length; i++) {
+        optHtml += '<option value="' + esc(opts[i]) + '"' + (opts[i] === cur ? ' selected' : '') + '>' + esc(opts[i]) + '</option>';
+      }
       return '<div class="pro-row" data-prow="1">'
-        + '<input type="text" class="prow-label" maxlength="20" placeholder="라벨" value="' + esc(b.label || '') + '">'
+        + '<select class="prow-label" aria-label="시간대 라벨">' + optHtml + '</select>'
         + '<input type="time" class="prow-from" value="' + esc(b.from || '') + '">'
         + '<span style="flex:none;color:var(--muted);font-weight:800">~</span>'
         + '<input type="time" class="prow-to" value="' + esc(b.to || '') + '">'
@@ -1517,6 +1565,15 @@
       var nextSort = 1;
       var pros = (state.data && state.data.pros) || [];
       for (var j = 0; j < pros.length; j++) nextSort = Math.max(nextSort, num(pros[j].sortOrder) + 1);
+      var offNames = { 0: '일', 1: '월', 2: '화', 3: '수', 4: '목', 5: '금', 6: '토' };
+      var offOrder = [1, 2, 3, 4, 5, 6, 0];   /* 월 화 수 목 금 토 일 */
+      var curOff = (isEdit && pro.offDays && typeof pro.offDays.length === 'number') ? pro.offDays : [1, 0];
+      var offHtml = '';
+      for (var k = 0; k < offOrder.length; k++) {
+        var dn = offOrder[k];
+        offHtml += '<label class="off-pill"><input type="checkbox" name="proOffDay" value="' + dn + '" aria-label="' + offNames[dn] + '요일 휴무"'
+          + (curOff.indexOf(dn) >= 0 ? ' checked' : '') + '><span>' + offNames[dn] + '</span></label>';
+      }
       $('proBody').innerHTML = ''
         + '<p class="sheet-kicker">프로 관리</p>'
         + '<h2 class="sheet-title" id="proTitle">' + (isEdit ? esc(pro.name) + ' 프로 수정' : '새 프로 추가') + '</h2>'
@@ -1525,10 +1582,13 @@
         + '<div class="field"><label for="proBadge">배지 (탭에 표시)</label>'
         + '<input id="proBadge" type="text" maxlength="10" placeholder="예: 오전 · 오후 · 종일" value="' + esc(isEdit ? (pro.period || '') : '') + '" autocomplete="off">'
         + '<div class="pro-badge-chips">' + chips + '</div></div>'
+        + '<div class="field"><label>휴무 요일</label>'
+        + '<div class="off-days" id="proOffDays">' + offHtml + '</div>'
+        + '<p class="hint" style="margin:5px 0 0">체크한 요일은 이 프로의 정기휴무가 됩니다. 모두 해제하면 연중무휴입니다. (기본: 월·일)</p></div>'
         + '<div class="field"><label>평일 시간 블록 (월~금)</label>'
         + '<div id="proWeekdayRows">' + proRowsHtml(isEdit ? pro.weekdayBlocks : []) + '</div>'
         + '<button type="button" class="link-plain pro-add-row" id="proAddWeekday">+ 평일 블록 추가</button></div>'
-        + '<p class="hint" style="margin-top:-4px">라벨은 칸 위 제목(예: 오전)이고, 시작·종료는 20분 단위(예: 07:00 ~ 10:40)입니다.</p>'
+        + '<p class="hint" style="margin-top:-4px">시간대는 오전·오후·저녁·종일 중에서 고르고, 시작·종료는 20분 단위(예: 07:00 ~ 10:40)입니다.</p>'
         + '<div class="field"><label>토요일·공휴일 시간 블록</label>'
         + '<div id="proSaturdayRows">' + proRowsHtml(isEdit ? pro.saturdayBlocks : []) + '</div>'
         + '<button type="button" class="link-plain pro-add-row" id="proAddSaturday">+ 토요일 블록 추가</button></div>'
@@ -1575,7 +1635,8 @@
         active: !!($('proActive') && $('proActive').checked),
         sort_order: num($('proSort') && $('proSort').value),
         weekday_blocks: wk,
-        saturday_blocks: sat
+        saturday_blocks: sat,
+        off_days: collectProOffDays()
       };
       var btn = $('proSave');
       if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
@@ -1613,7 +1674,8 @@
             id: p.id, name: p.name, badge: p.period || '', active: nextActive,
             sort_order: num(p.sortOrder),
             weekday_blocks: toBlockPayload_(p.weekdayBlocks),
-            saturday_blocks: toBlockPayload_(p.saturdayBlocks)
+            saturday_blocks: toBlockPayload_(p.saturdayBlocks),
+            off_days: (p.offDays && p.offDays.length !== undefined) ? p.offDays : [0, 1]
           }], function (res) {
             if (!res || !res.ok) {
               if (res && res.code === 'UNAUTHORIZED') { lockApp('다시 로그인해 주세요.'); return; }
@@ -1639,6 +1701,7 @@
         + '<div style="font-size:13px;color:#49584F;line-height:1.6">'
         + '<b>' + esc(p.name) + ' 프로</b> · ' + esc(p.period || '배지 없음') + ' · ' + (p.active === false ? '숨김' : '활성') + '<br>'
         + '평일 ' + esc(blockSummaryText(p.weekdayBlocks)) + '<br>토요일 ' + esc(blockSummaryText(p.saturdayBlocks))
+        + '<br>휴무 요일 ' + esc(offDaysLabel(p.offDays) ? offDaysLabel(p.offDays) + ' 휴무' : '없음 (연중무휴)')
         + '</div>'
         + '<p class="hint" style="margin:9px 0 0;color:#7A5A16;font-weight:700">' + esc(warn) + '</p>'
         + '<div class="field" style="margin-top:12px"><label for="cfPin">관리자 비밀번호 (4자리)</label>'
@@ -1784,7 +1847,7 @@
       setTimeout(function () { var el = $('adName'); if (el) el.focus(); }, 240);
     }
 
-    /* 일·월 정기휴무 칸 — [이 시간 열기(임시 오픈)] / [이 날 전체 열기] / [대리 예약] */
+    /* 정기휴무 칸 — [이 시간 열기(임시 오픈)] / [이 날 전체 열기] / [대리 예약] */
     function openRegularClosedSheet(t) {
       var meta = currentMeta();
       if (!meta) return;
@@ -1794,8 +1857,8 @@
         + '<p class="sheet-kicker">정기휴무 칸 · ' + esc(p.period) + ' ' + esc(p.name) + ' 프로</p>'
         + '<h2 class="sheet-title" id="slotTitle">' + esc(meta.dateLabel) + ' (' + esc(meta.dow) + ') ' + esc(t) + '</h2>'
         + '<div class="box">'
-        + '<h3>일·월 정기휴무</h3>'
-        + '<p class="hint">일요일·월요일은 기본이 <b>예약불가(정기휴무)</b>입니다. 열면 회원 화면에 <b>바로</b> 예약 가능으로 바뀝니다. (재배포 필요 없음)</p>'
+        + '<h3>정기휴무 칸 열기</h3>'
+        + '<p class="hint">이 프로의 휴무 요일은 기본이 <b>예약불가(정기휴무)</b>입니다. 열면 회원 화면에 <b>바로</b> 예약 가능으로 바뀝니다. (재배포 필요 없음)</p>'
         + '<button type="button" class="btn-primary" id="adOpenSlot">이 시간 열기(임시 오픈)</button>'
         + '<button type="button" class="btn-ghost" id="adOpenDay" style="margin-top:8px">이 날 전체 열기</button>'
         + '</div>'
@@ -1818,7 +1881,7 @@
       setTimeout(function () { var el = $('adName'); if (el) el.focus(); }, 240);
     }
 
-    /* 일·월 정기휴무를 임시 오픈 — '예약불가' 시트에 '임시오픈' 줄을 넣습니다. (새로고침 없이 즉시 반영) */
+    /* 정기휴무를 임시 오픈 — '예약불가' 시트에 '임시오픈' 줄을 넣습니다. (새로고침 없이 즉시 반영) */
     function submitOpenFromSlot(allDay) {
       var meta = currentMeta();
       if (!meta) return;
