@@ -15,6 +15,9 @@
 --  · v5(2026-12-21): 회원 같은 날·같은 프로 안에서 시간 변경 reschedule_lesson 추가.
 --    (p_new_date 없음 → 날짜·프로 변경 불가. bookings.time 만 바꾸고 취소기록은 만들지 않음)
 --    get_my_bookings 가 예약 묶음 id(문자열)를 함께 돌려줍니다.
+--  · v6(2026-12-21): 회원 셀프 시간 변경 비활성화 — reschedule_lesson 은 DISABLED 만 반환.
+--    관리자 수동 시간 변경 admin_reschedule_lesson(p_pin, p_pro, p_date, p_time, p_new_time) 추가
+--    (같은 날·같은 프로 안에서 1~2칸 묶음을 통째로 이동, 취소기록 없음 → 당일취소 차감 없음).
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -732,206 +735,17 @@ begin
   );
 end $$;
 
--- ── 회원: 같은 날 · 같은 프로 안에서 예약 시간 변경 ─────────────────────────
--- · p_booking_id = bookings.id (문자열). p_new_date 는 일부러 받지 않습니다(날짜·프로 고정).
--- · 이름·연락처 뒷 4자리가 그 예약과 일치해야 합니다(cancel_lesson 과 같은 확인).
--- · 이미 시작/지난 수업, 같은 시간, 지난 시간, 예약 불가/정기휴무, 이미 예약된 칸은 거절.
--- · 2타임 예약은 두 칸을 함께 옮기며, 결과 시간은 '붙여서 최대 2타임(연속)' 이어야 합니다.
--- · bookings.time 만 바꿉니다. 취소기록(cancellations)은 만들지 않습니다(당일취소 차감 없음).
+-- ── 회원: 시간 변경 비활성화 (2026-12-21) ───────────────────────────────────
+-- · 회원이 스스로 시간을 바꾸면 담당 프로가 알 수 없어서 회원 셀프 시간 변경을 닫았습니다.
+-- · 회원 화면(내 예약)에서 버튼·패널을 없앴고, 남아 있는 호출도 여기서 DISABLED 로 거절합니다.
+-- · 같은 날 시간 변경은 관리자 화면(admin_reschedule_lesson)에서 수동으로 합니다.
 create or replace function public.reschedule_lesson(
   p_booking_id text, p_name text, p_phone text, p_new_time text
 )
 returns jsonb
-language plpgsql security definer set search_path = public, pg_temp as $$
-declare
-  v_id bigint; v_name text; v_last4 text; v_new_time text;
-  v_row public.bookings;
-  v_pro text; v_date date; v_date_s text;
-  v_ids bigint[]; v_times text[]; v_n int; v_i int; v_lo int; v_hi int; v_cnt int;
-  v_old_start text; v_old_last text; v_old_end text; v_dur int; v_now text;
-  v_type text; v_slots text[]; v_idx int;
-  v_new_times text[]; v_t text;
-  v_blocks jsonb; v_st jsonb; v_reason text; v_msg text;
-  v_other text[]; v_combined text[];
-  v_dow text; v_end_t text; v_k int;
-begin
-  v_name := public.norm_name(p_name);
-  v_last4 := public.norm_last4(p_phone);
-  v_new_time := public.norm_time(p_new_time);
-
-  if v_name = '' or v_last4 !~ '^\d{4}$' then
-    return public.fail_json('AUTH_FAIL', '이름과 연락처 뒷 4자리를 정확히 입력해 주세요.');
-  end if;
-
-  begin
-    v_id := btrim(coalesce(p_booking_id, ''))::bigint;
-  exception when others then
-    v_id := null;
-  end;
-  if v_id is null then
-    return public.fail_json('INVALID_INPUT', '변경할 예약을 선택해 주세요.');
-  end if;
-  if v_new_time !~ '^[0-2][0-9]:[0-5][0-9]$' then
-    return public.fail_json('INVALID_TIME', '변경할 시간을 선택해 주세요.');
-  end if;
-
-  select * into v_row from public.bookings b where b.id = v_id;
-  if v_row.id is null or public.is_admin_label(v_row.name)
-     or v_row.last4 <> v_last4
-     or public.name_key(v_row.name) <> public.name_key(v_name) then
-    return public.fail_json('NOT_FOUND', '해당 예약을 찾지 못했습니다. 이름과 연락처 뒷 4자리를 확인해 주세요.');
-  end if;
-
-  v_pro := v_row.pro_id;
-  v_date := v_row.date;
-  v_date_s := to_char(v_date, 'YYYY-MM-DD');
-
-  perform pg_advisory_xact_lock(hashtext('book|' || v_date_s || '|' || public.name_key(v_name) || '|' || v_last4));
-
-  -- 같은 회원 · 같은 날 · 같은 프로의 예약 중 이 예약이 속한 연속 묶음 (1~2칸)
-  select array_agg(b.id order by b.time), array_agg(b.time order by b.time)
-    into v_ids, v_times
-  from public.bookings b
-  where b.pro_id = v_pro and b.date = v_date and b.last4 = v_last4
-    and public.name_key(b.name) = public.name_key(v_name)
-    and not public.is_admin_label(b.name);
-
-  v_n := array_length(v_times, 1);
-  v_i := array_position(v_times, v_row.time);
-  if v_i is null then
-    return public.fail_json('NOT_FOUND', '해당 예약을 찾지 못했습니다. 새로고침 후 다시 시도해 주세요.');
-  end if;
-
-  v_lo := v_i;
-  while v_lo > 1 and (v_times[v_lo - 1])::time + interval '20 minutes' = (v_times[v_lo])::time loop
-    v_lo := v_lo - 1;
-  end loop;
-  v_hi := v_i;
-  while v_hi < v_n and (v_times[v_hi])::time + interval '20 minutes' = (v_times[v_hi + 1])::time loop
-    v_hi := v_hi + 1;
-  end loop;
-
-  v_old_start := v_times[v_lo];
-  v_old_last := v_times[v_hi];
-  v_old_end := left((v_old_last::time + interval '20 minutes')::text, 5);
-  v_cnt := v_hi - v_lo + 1;
-  v_dur := v_cnt;
-  v_now := public.kr_now_key();
-
-  -- 이미 시작했거나 지난 수업은 변경 불가
-  if (v_date_s || ' ' || v_old_start) <= v_now then
-    return public.fail_json('PAST_SLOT', '이미 시작한 수업은 시간을 변경할 수 없습니다. 프로에게 직접 연락해 주세요.');
-  end if;
-
-  if v_new_time = v_old_start then
-    return public.fail_json('SAME_TIME', '이미 예약된 시간입니다. 다른 시간을 선택해 주세요.');
-  end if;
-
-  v_type := public.day_type(v_pro, v_date);
-  if v_type = 'closed' then
-    return public.fail_json('CLOSED_DAY', public.pro_name(v_pro) || ' 프로 레슨이 없는 날입니다.');
-  end if;
-  v_slots := public.slots_for_type(v_pro, v_type);
-  v_idx := array_position(v_slots, v_new_time) - 1;
-  if v_idx is null or v_idx < 0 then
-    return public.fail_json('INVALID_TIME', '선택한 시간은 ' || public.pro_name(v_pro) || ' 프로의 레슨 시간이 아닙니다.');
-  end if;
-
-  v_new_times := array[v_new_time];
-  if v_dur = 2 then
-    if not public.is_two_start(v_pro, v_type, v_idx) then
-      return public.fail_json('INVALID_DURATION',
-        '이 시간은 2타임 연속 예약이 불가합니다. 휴게시간 직전이거나 그날 마지막 타임입니다. 다른 시간을 선택해 주세요.');
-    end if;
-    v_new_times := array[v_new_time, v_slots[v_idx + 2]];
-  end if;
-
-  -- 이 예약(묶음) 밖에 같은 회원이 같은 날 · 같은 프로에 가진 예약 시간
-  select coalesce(array_agg(t order by t), '{}'::text[]) into v_other
-  from (
-    select b.time as t from public.bookings b
-    where b.pro_id = v_pro and b.date = v_date and b.last4 = v_last4
-      and public.name_key(b.name) = public.name_key(v_name)
-      and not public.is_admin_label(b.name)
-      and not (b.id = any(v_ids[v_lo:v_hi]))
-  ) o;
-
-  -- 결과 시간(다른 예약 + 새 시간)이 '붙여서 최대 2타임(연속)' 규칙을 지켜야 합니다
-  select coalesce(array_agg(t order by t), '{}'::text[]) into v_combined
-  from (
-    select unnest(v_other) as t
-    union
-    select unnest(v_new_times) as t
-  ) c;
-
-  if coalesce(array_length(v_combined, 1), 0) > 2 then
-    return public.fail_json('INVALID_DURATION', '같은 날에는 붙여서 최대 2타임(40분)까지입니다. 다른 시간을 선택해 주세요.');
-  end if;
-  if array_length(v_combined, 1) = 2 then
-    if (v_combined[2])::time <> (v_combined[1])::time + interval '20 minutes' then
-      return public.fail_json('INVALID_DURATION',
-        '같은 날 예약은 붙여서 최대 2타임(연속)이어야 합니다. 떨어뜨린 시간으로는 변경할 수 없습니다.');
-    end if;
-    if not public.is_two_start(v_pro, v_type, array_position(v_slots, v_combined[1]) - 1) then
-      return public.fail_json('INVALID_DURATION',
-        '휴게시간 경계를 넘어 이어 붙일 수 없습니다. 다른 시간을 선택해 주세요.');
-    end if;
-  end if;
-
-  v_blocks := public.blocks_json(null, null);
-  foreach v_t in array v_new_times loop
-    if (v_date_s || ' ' || v_t) <= v_now then
-      return public.fail_json('PAST_SLOT', '이미 지난 시간으로는 변경할 수 없습니다. 새로고침 후 다시 선택해 주세요.');
-    end if;
-    if exists(select 1 from public.bookings b
-               where b.pro_id = v_pro and b.date = v_date and b.time = v_t
-                 and not (b.id = any(v_ids[v_lo:v_hi]))) then
-      return public.fail_json('SLOT_TAKEN', v_t || ' 시간은 이미 예약되어 있습니다. 다른 시간을 선택해 주세요.');
-    end if;
-    v_st := public.slot_state(v_blocks, v_pro, v_date_s, v_t);
-    if (v_st->>'blocked')::boolean then
-      v_reason := coalesce(v_st->>'reason', '');
-      v_msg := v_t || ' 시간은 예약을 받지 않습니다.'
-        || case when v_reason <> '' then ' (' || v_reason || ')' else '' end
-        || ' 다른 시간을 선택해 주세요.';
-      return public.fail_json('BLOCKED', v_msg);
-    end if;
-    if public.is_pro_off_day(v_pro, v_date) and not coalesce((v_st->>'opened')::boolean, false) then
-      return public.fail_json('CLOSED_DAY', public.dow_label(v_date) || '요일은 ' || public.pro_name(v_pro) || ' 프로 정기휴무입니다. 프로가 임시로 연 시간만 변경할 수 있습니다.');
-    end if;
-  end loop;
-
-  -- bookings.time 만 원자적으로 변경. 새 묶음이 옛 묶음과 겹칠 수 있어 이동 방향에 따라 순서를 정합니다.
-  begin
-    if v_new_time > v_old_start then
-      for v_k in reverse v_cnt..1 loop
-        update public.bookings b set time = v_new_times[v_k] where b.id = v_ids[v_lo + v_k - 1];
-      end loop;
-    else
-      for v_k in 1..v_cnt loop
-        update public.bookings b set time = v_new_times[v_k] where b.id = v_ids[v_lo + v_k - 1];
-      end loop;
-    end if;
-  exception when unique_violation then
-    return public.fail_json('SLOT_TAKEN', '방금 다른 회원이 예약했습니다. 새로고침 후 다른 시간을 선택해 주세요.');
-  end;
-
-  v_dow := public.dow_label(v_date);
-  v_end_t := left((v_new_times[array_length(v_new_times, 1)]::time + interval '20 minutes')::text, 5);
-
-  return jsonb_build_object(
-    'ok', true,
-    'message', '예약 시간이 ' || v_new_times[1] || ' ~ ' || v_end_t || '으로 변경되었습니다.',
-    'rescheduled', jsonb_build_object(
-      'id', v_ids[v_lo]::text,
-      'pro', v_pro, 'proName', public.pro_name(v_pro), 'period', public.pro_period(v_pro),
-      'date', v_date_s, 'dow', v_dow, 'dateLabel', public.short_date(v_date),
-      'oldStart', v_old_start, 'oldEnd', v_old_end,
-      'start', v_new_times[1], 'end', v_end_t, 'duration', v_dur,
-      'slots', to_jsonb(v_new_times), 'name', public.display_name(v_name)
-    )
-  );
-end $$;
+language sql immutable security definer set search_path = public, pg_temp as $$
+  select public.fail_json('DISABLED', '시간 변경은 담당 프로에게 직접 문의해 주세요.')
+$$;
 
 -- ── 회원: 내 예약 조회 ──────────────────────────────────────────────────────
 create or replace function public.get_my_bookings(p_payload jsonb)
@@ -1457,6 +1271,173 @@ begin
   );
 end $$;
 
+-- ── 관리자: 같은 날 · 같은 프로 안에서 예약 시간 수동 변경 ──────────────────
+-- · p_time = 지금 예약된 칸의 시작 시각(1타임이면 그 칸, 2타임이면 앞 칸).
+-- · 같은 날 · 같은 프로 안에서만 옮깁니다(날짜·프로 인자 없음).
+-- · 예약 묶음(연속 1~2칸)을 통째로 옮기며, 옮길 칸이 그 프로 시간표에 있고
+--   예약불가가 아니며 다른 예약과 겹치지 않아야 합니다(자기 묶음과 겹치는 것은 허용).
+-- · bookings.time 만 바꾸고 취소기록(cancellations)은 만들지 않습니다(당일취소 차감 없음).
+create or replace function public.admin_reschedule_lesson(
+  p_pin text, p_pro text, p_date date, p_time text, p_new_time text
+)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_pro text; v_date date; v_date_s text; v_dow text;
+  v_time text; v_new_time text;
+  v_name text; v_last4 text;
+  v_times text[]; v_ids bigint[]; v_n int; v_i int; v_lo int; v_hi int; v_cnt int;
+  v_old_start text; v_old_last text; v_old_end text;
+  v_now text; v_type text; v_slots text[]; v_idx int;
+  v_new_times text[]; v_t text; v_k int;
+  v_blocks jsonb; v_st jsonb; v_reason text; v_msg text;
+  v_end_t text;
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
+  end if;
+
+  v_pro := public.pro_id_of(p_pro);
+  v_date := p_date;
+  v_time := public.norm_time(p_time);
+  v_new_time := public.norm_time(p_new_time);
+
+  if v_pro = '' or not exists(select 1 from public.pros pr where pr.id = v_pro) then
+    return public.fail_json('INVALID_PRO', '담당 프로를 선택해 주세요.');
+  end if;
+  if v_date is null then
+    return public.fail_json('INVALID_DATE', '날짜를 선택해 주세요.');
+  end if;
+  if v_time = '' then
+    return public.fail_json('INVALID_INPUT', '시간을 변경할 예약을 선택해 주세요.');
+  end if;
+  if v_new_time !~ '^[0-2][0-9]:[0-5][0-9]$' then
+    return public.fail_json('INVALID_TIME', '변경할 시간을 선택해 주세요.');
+  end if;
+
+  v_date_s := to_char(v_date, 'YYYY-MM-DD');
+  perform pg_advisory_xact_lock(hashtext('book|' || v_date_s || '|admin'));
+
+  -- 그 시간에 예약된 회원 찾기 (관리자 라벨 제외)
+  select b.name, b.last4 into v_name, v_last4
+  from public.bookings b
+  where b.pro_id = v_pro and b.date = v_date and b.time = v_time
+    and not public.is_admin_label(b.name)
+  limit 1;
+  if v_name is null then
+    return public.fail_json('NOT_FOUND', '해당 시간에 예약이 없습니다. 새로고침 후 다시 시도해 주세요.');
+  end if;
+
+  -- 같은 회원 · 같은 날 · 같은 프로의 예약 중 이 칸이 속한 연속 묶음 (1~2칸)
+  select array_agg(b.id order by b.time), array_agg(b.time order by b.time)
+    into v_ids, v_times
+  from public.bookings b
+  where b.pro_id = v_pro and b.date = v_date and b.last4 = v_last4
+    and public.name_key(b.name) = public.name_key(v_name)
+    and not public.is_admin_label(b.name);
+
+  v_n := array_length(v_times, 1);
+  v_i := array_position(v_times, v_time);
+  if v_i is null then
+    return public.fail_json('NOT_FOUND', '해당 시간에 예약이 없습니다. 새로고침 후 다시 시도해 주세요.');
+  end if;
+
+  v_lo := v_i;
+  while v_lo > 1 and (v_times[v_lo - 1])::time + interval '20 minutes' = (v_times[v_lo])::time loop
+    v_lo := v_lo - 1;
+  end loop;
+  v_hi := v_i;
+  while v_hi < v_n and (v_times[v_hi])::time + interval '20 minutes' = (v_times[v_hi + 1])::time loop
+    v_hi := v_hi + 1;
+  end loop;
+
+  v_cnt := v_hi - v_lo + 1;
+  if v_cnt > 2 then
+    return public.fail_json('INVALID_DURATION', '3칸 이상 이어진 예약은 시간 변경할 수 없습니다. 먼저 예약을 정리해 주세요.');
+  end if;
+
+  v_old_start := v_times[v_lo];
+  v_old_last := v_times[v_hi];
+  v_old_end := left((v_old_last::time + interval '20 minutes')::text, 5);
+
+  if v_new_time = v_old_start then
+    return public.fail_json('SAME_TIME', '이미 예약된 시간입니다. 다른 시간을 선택해 주세요.');
+  end if;
+
+  v_now := public.kr_now_key();
+  if (v_date_s || ' ' || v_old_start) <= v_now then
+    return public.fail_json('PAST_SLOT', '이미 시작한 수업은 시간을 변경할 수 없습니다.');
+  end if;
+
+  v_type := public.day_type(v_pro, v_date);
+  v_slots := public.slots_for_type(v_pro, v_type);
+  v_idx := array_position(v_slots, v_new_time) - 1;
+  if v_idx is null or v_idx < 0 then
+    return public.fail_json('INVALID_TIME', '선택한 시간은 ' || public.pro_name(v_pro) || ' 프로의 레슨 시간이 아닙니다.');
+  end if;
+
+  v_new_times := array[v_new_time];
+  if v_cnt = 2 then
+    if not public.is_two_start(v_pro, v_type, v_idx) then
+      return public.fail_json('INVALID_DURATION',
+        '이 시간은 2타임 연속 예약이 불가합니다. 휴게시간 직전이거나 그날 마지막 타임입니다. 다른 시간을 선택해 주세요.');
+    end if;
+    v_new_times := array[v_new_time, v_slots[v_idx + 2]];
+  end if;
+
+  v_blocks := public.blocks_json(null, null);
+  foreach v_t in array v_new_times loop
+    if (v_date_s || ' ' || v_t) <= v_now then
+      return public.fail_json('PAST_SLOT', '이미 지난 시간으로는 변경할 수 없습니다. 새로고침 후 다시 선택해 주세요.');
+    end if;
+    if exists(select 1 from public.bookings b
+               where b.pro_id = v_pro and b.date = v_date and b.time = v_t
+                 and not (b.id = any(v_ids[v_lo:v_hi]))) then
+      return public.fail_json('SLOT_TAKEN', v_t || ' 시간은 이미 예약되어 있습니다. 다른 시간을 선택해 주세요.');
+    end if;
+    v_st := public.slot_state(v_blocks, v_pro, v_date_s, v_t);
+    if (v_st->>'blocked')::boolean then
+      v_reason := coalesce(v_st->>'reason', '');
+      v_msg := v_t || ' 시간은 예약을 받지 않습니다.'
+        || case when v_reason <> '' then ' (' || v_reason || ')' else '' end
+        || ' 다른 시간을 선택해 주세요.';
+      return public.fail_json('BLOCKED', v_msg);
+    end if;
+  end loop;
+
+  -- bookings.time 만 원자적으로 변경 (새 묶음이 옛 묶음과 겹칠 수 있어 이동 방향에 따라 순서를 정합니다)
+  begin
+    if v_new_time > v_old_start then
+      for v_k in reverse v_cnt..1 loop
+        update public.bookings b set time = v_new_times[v_k] where b.id = v_ids[v_lo + v_k - 1];
+      end loop;
+    else
+      for v_k in 1..v_cnt loop
+        update public.bookings b set time = v_new_times[v_k] where b.id = v_ids[v_lo + v_k - 1];
+      end loop;
+    end if;
+  exception when unique_violation then
+    return public.fail_json('SLOT_TAKEN', '방금 다른 예약이 들어왔습니다. 새로고침 후 다른 시간을 선택해 주세요.');
+  end;
+
+  v_dow := public.dow_label(v_date);
+  v_end_t := left((v_new_times[array_length(v_new_times, 1)]::time + interval '20 minutes')::text, 5);
+
+  return jsonb_build_object(
+    'ok', true,
+    'message', v_name || '님 예약 시간을 ' || v_old_start || ' ~ ' || v_old_end
+      || ' → ' || v_new_times[1] || ' ~ ' || v_end_t || '(으)로 변경했습니다.',
+    'rescheduled', jsonb_build_object(
+      'id', v_ids[v_lo]::text,
+      'pro', v_pro, 'proName', public.pro_name(v_pro), 'period', public.pro_period(v_pro),
+      'date', v_date_s, 'dow', v_dow, 'dateLabel', public.short_date(v_date),
+      'oldStart', v_old_start, 'oldEnd', v_old_end,
+      'start', v_new_times[1], 'end', v_end_t, 'duration', v_cnt,
+      'slots', to_jsonb(v_new_times), 'name', v_name, 'last4', v_last4
+    )
+  );
+end $$;
+
 -- ── 관리자: 예약불가 / 임시 오픈 추가 ──────────────────────────────────────
 create or replace function public.admin_add_block(p_pin text, p_payload jsonb)
 returns jsonb
@@ -1856,6 +1837,7 @@ revoke all on function public.admin_remove_block(text, jsonb) from public;
 revoke all on function public.admin_delete_cancellation(text, bigint) from public;
 revoke all on function public.admin_save_pro(text, text, text, text, boolean, int, jsonb, jsonb, jsonb) from public;
 revoke all on function public.admin_delete_pro(text, text) from public;
+revoke all on function public.admin_reschedule_lesson(text, text, date, text, text) from public;
 revoke all on function public.lesson_sync_feed(text, date) from public;
 
 grant execute on function public.member_week(text) to anon, authenticated;
@@ -1872,4 +1854,5 @@ grant execute on function public.admin_remove_block(text, jsonb) to anon, authen
 grant execute on function public.admin_delete_cancellation(text, bigint) to anon, authenticated;
 grant execute on function public.admin_save_pro(text, text, text, text, boolean, int, jsonb, jsonb, jsonb) to anon, authenticated;
 grant execute on function public.admin_delete_pro(text, text) to anon, authenticated;
+grant execute on function public.admin_reschedule_lesson(text, text, date, text, text) to anon, authenticated;
 grant execute on function public.lesson_sync_feed(text, date) to anon, authenticated;

@@ -287,6 +287,17 @@
     .seg-btn.is-on{background:#fff;color:var(--green);box-shadow:0 1px 3px rgba(0,0,0,.08);}
     .seg-btn:disabled{opacity:.4;}
 
+    /* ── 예약된 칸: 시간 변경 (관리자 수동) ── */
+    .rs-note{background:var(--gold-soft);border:1px solid var(--gold-line);color:var(--gold);border-radius:11px;
+      padding:8px 11px;font-size:11.5px;font-weight:800;margin:0 0 10px;line-height:1.5;}
+    .rs-legend{font-size:11.5px;color:var(--muted);margin:0 0 7px;line-height:1.5;font-weight:600;}
+    .rs-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:0 0 12px;max-height:280px;overflow-y:auto;padding:2px;}
+    .rs-slot{border:1px solid var(--line);background:#fff;border-radius:11px;padding:8px 2px;font-size:13px;font-weight:800;
+      color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.2;}
+    .rs-slot span{display:block;font-size:10.5px;color:var(--muted);font-weight:700;margin-top:2px;}
+    .rs-slot.is-on{background:var(--green);border-color:var(--green);color:#fff;box-shadow:0 3px 10px rgba(30,107,70,.24);}
+    .rs-slot.is-on span{color:rgba(255,255,255,.85);}
+
     /* ── 하단 탭 ── */
     .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;
       background:rgba(255,255,255,.96);border-top:1px solid var(--line);
@@ -504,7 +515,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261221a"></script>
+  <script src="app-core.js?v=20261221b"></script>
   <script>
   (function () {
     'use strict';
@@ -518,7 +529,8 @@
       loading: false, error: '', cancelFilter: 'all', cancelPro: 'all', slot: null, sheetUrl: '',
       statsPro: 'all', statsMonth: '',   // 레슨횟수 탭: 프로 필터 · 선택한 달(YYYY-MM, 비우면 이번 달)
       blockMode: 'block',         // 'block' = 차단 추가 / 'open' = 일·월 임시 오픈
-      proEditId: ''               // 프로 관리: 수정 중인 프로 id (빈 값 = 새 프로)
+      proEditId: '',              // 프로 관리: 수정 중인 프로 id (빈 값 = 새 프로)
+      rs: null                    // 예약된 칸 → 시간 변경 패널 상태
     };
 
     /* ────────────────────────── 작은 도우미 ────────────────────────── */
@@ -1985,6 +1997,8 @@
       var s = found.s;
       var range = bookingRange(currentDay(), found.i);
       var p = proOf(state.pro);
+      state.rs = null;
+      state.slot = { t: t, range: range };
       $('slotBody').innerHTML = ''
         + '<p class="sheet-kicker">예약된 칸 · ' + esc(p.period) + ' ' + esc(p.name) + ' 프로</p>'
         + '<h2 class="sheet-title" id="slotTitle">' + esc(s.n || '예약') + ' 회원</h2>'
@@ -1995,7 +2009,9 @@
         + '<div class="summary-row"><span>연락처</span><strong>뒷4자리 ' + esc(s.l4 || '----') + '</strong></div>'
         + '<div class="summary-row"><span>예약일시</span><strong>' + esc(s.at || '-') + '</strong></div>'
         + '</div>'
-        + '<p class="hint" style="margin:0 0 10px;font-size:11.5px;color:var(--muted)">취소하면 그 시간은 바로 다른 회원에게 열리고, 취소기록에 남습니다.</p>'
+        + '<p class="hint" style="margin:0 0 10px;font-size:11.5px;color:var(--muted)">취소하면 그 시간은 바로 다른 회원에게 열리고, 취소기록에 남습니다.<br>'
+        + '<b>시간 변경</b>은 같은 날 · 같은 프로의 빈 시간으로 옮기며, 취소기록과 당일취소 차감이 없습니다.</p>'
+        + '<button type="button" class="btn-outline" id="adResched" style="margin-bottom:8px">시간 변경</button>'
         + '<button type="button" class="btn-primary" id="adCancel" style="background:var(--danger)">관리자 취소</button>'
         + '<button type="button" class="btn-ghost" id="adClose">닫기</button>';
       openSheet('slotSheet');
@@ -2003,6 +2019,131 @@
         askCancel(s, range);
       });
       $('adClose').addEventListener('click', closeSheets);
+    }
+
+    /* ────────────────────────── 예약된 칸: 시간 변경 (관리자 수동) ────────────────────────── */
+    /* 그 날 그 프로 시간표에서 '옮길 수 있는 시작 시간' 목록
+       — 빈 칸(open) 또는 이 예약이 쓰던 칸만 사용 가능, 다른 회원 예약 · 예약불가 · 지난 시간 제외
+       — 1타임 예약은 1칸, 2타임 예약은 같은 블록에서 20분 간격 2칸이 모두 사용 가능해야 함
+       — 이 예약의 현재 칸과 겹치는 이동(한 칸 앞/뒤)도 허용 */
+    function adminRescheduleCandidates(day, range) {
+      var slots = (day && day.slots) || [];
+      var dur = num(range.count) === 2 ? 2 : 1;
+      var ownStart = toMin(range.start), ownEnd = toMin(range.end);
+      function usable(s) {
+        if (!s) return false;
+        if (s.s === 'open') return true;
+        if (s.s === 'booked') {
+          var m = toMin(s.t);
+          return m >= ownStart && m < ownEnd;
+        }
+        return false;
+      }
+      var out = [];
+      for (var k = 0; k < slots.length; k++) {
+        var s = slots[k];
+        if (!usable(s) || s.t === range.start) continue;
+        var times = [s.t];
+        if (dur === 2) {
+          var n = slots[k + 1];
+          if (!n || n.t !== addMin(s.t, SLOT) || n.b !== s.b || !usable(n)) continue;
+          times.push(n.t);
+        }
+        out.push({ t: s.t, times: times, end: addMin(times[times.length - 1], SLOT) });
+      }
+      return out;
+    }
+
+    function openAdminReschedule() {
+      var slot = state.slot, day = currentDay();
+      if (!slot || !slot.range || !day) return;
+      state.rs = { range: slot.range, picked: '', candidates: adminRescheduleCandidates(day, slot.range) };
+      $('slotBody').innerHTML = renderAdminReschedule();
+      var se = $('slotSheet');
+      if (se) se.scrollTop = 0;
+    }
+
+    function renderAdminReschedule() {
+      var rs = state.rs, meta = currentMeta();
+      if (!rs || !meta) return '';
+      var found = slotAt(rs.range.start);
+      var s = found ? found.s : null;
+      var p = proOf(state.pro);
+      var dur = num(rs.range.count) === 2 ? 2 : 1;
+      var list = rs.candidates || [];
+      var head = '<p class="sheet-kicker">시간 변경 · ' + esc(p.period) + ' ' + esc(p.name) + ' 프로</p>'
+        + '<h2 class="sheet-title" id="slotTitle">' + esc((s && s.n) || '예약') + ' 회원</h2>'
+        + '<div class="summary">'
+        + '<div class="summary-row"><span>날짜</span><strong>' + esc(meta.dateLabel) + ' (' + esc(meta.dow) + ')</strong></div>'
+        + '<div class="summary-row"><span>현재 시간</span><strong>' + esc(rangeText(rs.range.start, rs.range.end)) + '</strong></div>'
+        + '<div class="summary-row"><span>수업 길이</span><strong>' + esc(durationText(dur)) + '</strong></div>'
+        + '</div>'
+        + '<p class="rs-note">같은 날 · 같은 프로 안의 빈 시간으로만 옮길 수 있습니다. 변경해도 취소기록은 남지 않아 당일취소 차감이 없습니다.</p>';
+      if (!list.length) {
+        return head
+          + '<div class="empty" style="padding:18px 6px"><b>옮길 수 있는 빈 시간이 없습니다</b>'
+          + esc(p.name) + ' 프로의 이 날 시간표에 비어 있는 칸이 없습니다.</div>'
+          + '<button type="button" class="btn-ghost" id="rsBack">돌아가기</button>';
+      }
+      var grid = '';
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i];
+        var on = rs.picked === c.t;
+        grid += '<button type="button" class="rs-slot' + (on ? ' is-on' : '') + '" data-rs-t="' + esc(c.t) + '"'
+          + ' aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(c.t)
+          + '<span>' + (dur === 2 ? '~ ' + esc(c.end) : '20분') + '</span></button>';
+      }
+      var okLabel = rs.picked
+        ? esc(rs.picked) + ' ~ ' + esc(addMin(rs.picked, SLOT * dur)) + '(으)로 변경'
+        : '시간을 선택하세요';
+      return head
+        + '<p class="rs-legend">변경할 시간을 선택하세요. · ' + esc(p.name) + ' 프로 · ' + esc(durationText(dur)) + '</p>'
+        + '<div class="rs-grid">' + grid + '</div>'
+        + '<button type="button" class="btn-primary" id="rsSubmit"' + (rs.picked ? '' : ' disabled') + '>' + okLabel + '</button>'
+        + '<button type="button" class="btn-ghost" id="rsBack">돌아가기</button>';
+    }
+
+    function pickAdminReschedule(t) {
+      if (!state.rs) return;
+      state.rs.picked = t;
+      $('slotBody').innerHTML = renderAdminReschedule();
+    }
+
+    function backToBooked() {
+      if (!state.rs) return;
+      var start = state.rs.range.start;
+      state.rs = null;
+      openBookedSheet(start);
+    }
+
+    function submitAdminReschedule() {
+      var rs = state.rs, meta = currentMeta();
+      if (!rs || !rs.picked || !meta) return;
+      var dur = num(rs.range.count) === 2 ? 2 : 1;
+      var label = rs.picked + ' ~ ' + addMin(rs.picked, SLOT * dur) + '(으)로 변경';
+      var btn = $('rsSubmit');
+      if (btn) { btn.disabled = true; btn.textContent = '변경하는 중…'; }
+      var payload = { pro: state.pro, date: meta.date, time: rs.range.start, newTime: rs.picked };
+      callServer('adminRescheduleLesson', [state.pin, payload], function (res) {
+        if (!res || !res.ok) {
+          toast((res && res.message) || '시간 변경에 실패했습니다.');
+          var code = res && res.code;
+          if (code === 'UNAUTHORIZED') { lockApp('다시 로그인해 주세요.'); return; }
+          if (code === 'SLOT_TAKEN' || code === 'BLOCKED' || code === 'PAST_SLOT' || code === 'INVALID_DURATION' || code === 'NOT_FOUND') {
+            closeSheets();
+            loadData(state.data ? state.data.week.start : '');
+            return;
+          }
+          if ($('rsSubmit')) { $('rsSubmit').disabled = false; $('rsSubmit').textContent = label; }
+          return;
+        }
+        toast(res.message || '예약 시간이 변경되었습니다.');
+        closeSheets();
+        loadData(state.data ? state.data.week.start : '');
+      }, function (err) {
+        toast('통신 오류: ' + ((err && err.message) || err));
+        if ($('rsSubmit')) { $('rsSubmit').disabled = false; $('rsSubmit').textContent = label; }
+      });
     }
 
     function askCancel(s, range) {
@@ -2135,6 +2276,7 @@
       $('slotBody').innerHTML = '';   // 닫힌 시트의 버튼이 뒤에 남지 않게
       $('proBody').innerHTML = '';
       state.slot = null;
+      state.rs = null;
       state.proEditId = '';
     }
 
@@ -2383,7 +2525,12 @@
 
       $('slotBody').addEventListener('click', function (e) {
         var btn = closest(e.target, '[data-unblock]');
-        if (btn) removeBlock(btn.getAttribute('data-unblock'), btn.getAttribute('data-date'));
+        if (btn) { removeBlock(btn.getAttribute('data-unblock'), btn.getAttribute('data-date')); return; }
+        if (closest(e.target, '#adResched')) { openAdminReschedule(); return; }
+        var pick = closest(e.target, '[data-rs-t]');
+        if (pick) { pickAdminReschedule(pick.getAttribute('data-rs-t')); return; }
+        if (closest(e.target, '#rsSubmit')) { submitAdminReschedule(); return; }
+        if (closest(e.target, '#rsBack')) { backToBooked(); return; }
       });
 
       $('cancelList').addEventListener('click', function (e) {
@@ -2457,6 +2604,11 @@
           submitProxyBooking: submitProxyBooking,
           submitBlockFromSlot: submitBlockFromSlot,
           openBookedSheet: openBookedSheet,
+          adminRescheduleCandidates: adminRescheduleCandidates,
+          openAdminReschedule: openAdminReschedule,
+          pickAdminReschedule: pickAdminReschedule,
+          submitAdminReschedule: submitAdminReschedule,
+          backToBooked: backToBooked,
           openBlockedSheet: openBlockedSheet,
           openRegularClosedSheet: openRegularClosedSheet,
           submitOpenFromSlot: submitOpenFromSlot,

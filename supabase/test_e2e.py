@@ -423,17 +423,22 @@ check('admin_delete_pro off-day test pro (1004)', r.get('ok') and r.get('deleted
 st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
 check('pros back to baseline after off-day test', [p['id'] for p in d.get('pros', [])] == BASE_PRO_IDS, str([p['id'] for p in d.get('pros', [])]))
 
-print('== 18c. 같은 날 · 같은 프로 시간 변경 (reschedule_lesson) ==')
+print('== 18c. 회원 시간 변경 비활성화 + 관리자 수동 시간 변경 ==')
 RD = '2026-12-24'   # 목요일 (평일 시간표 · 다른 테스트 날짜와 겹치지 않음)
 
 def resched(bid, name, phone, new_time):
     return rpc('reschedule_lesson', {'p_booking_id': str(bid), 'p_name': name, 'p_phone': phone,
                                      'p_new_time': new_time})[1]
 
+def admin_resched(pin, pro, date, time, new_time):
+    return rpc('admin_reschedule_lesson', {'p_pin': pin, 'p_pro': pro, 'p_date': date,
+                                           'p_time': time, 'p_new_time': new_time})[1]
+
 st, _c0 = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
 CANCELS_BEFORE_RS = _c0.get('cancelsTotal', 0) if isinstance(_c0, dict) else -1
 BLOCKS_BEFORE_RS = len(_c0.get('blocks', [])) if isinstance(_c0, dict) else -1
 
+# 18c-1. 회원 셀프 시간 변경 비활성화: 유효한 예약 id 로 호출해도 DISABLED, 예약은 그대로
 r = book('choi', RD, '08:00', 2, '테스트회원', '1234')
 check('resched setup: 2-slot booking 08:00', r.get('ok'), str(r)[:200])
 my = rpc('get_my_bookings', {'p_payload': {'name': '테스트회원', 'last4': '1234'}})[1]
@@ -441,128 +446,98 @@ mb = next((x for x in my.get('bookings', []) if x['date'] == RD), None)
 check('get_my_bookings returns booking id (text)', bool(mb) and isinstance(mb.get('id'), str) and mb['id'].isdigit(), str(mb)[:200])
 BID = mb['id'] if mb else '0'
 
-# 구조적으로 날짜·프로 변경 불가 (p_new_date / p_new_pro 인자 없음)
-stx, _ = rpc('reschedule_lesson', {'p_booking_id': BID, 'p_name': '테스트회원', 'p_phone': '1234',
-                                     'p_new_time': '09:00', 'p_new_date': '2026-12-25'})
-check('no p_new_date parameter (extra arg rejected -> cannot change date)', stx != 200, str(stx))
+r = resched(BID, '테스트회원', '1234', '09:00')
+check('member reschedule -> ok:false', r.get('ok') is False, str(r)[:160])
+check('member reschedule -> DISABLED', r.get('code') == 'DISABLED', str(r)[:160])
+check('member reschedule -> message tells to contact pro', r.get('message') == '시간 변경은 담당 프로에게 직접 문의해 주세요.', str(r)[:160])
+r = resched('abc', '', '', '25:99')
+check('member reschedule invalid input still DISABLED', r.get('code') == 'DISABLED', str(r)[:160])
+my2 = rpc('get_my_bookings', {'p_payload': {'name': '테스트회원', 'last4': '1234'}})[1]
+mb2 = next((x for x in my2.get('bookings', []) if x['date'] == RD), {})
+check('member reschedule attempt leaves booking unchanged (08:00~08:40)',
+      mb2.get('start') == '08:00' and mb2.get('end') == '08:40' and mb2.get('duration') == 2, str(mb2)[:200])
 
-r = resched(BID, '다른사람', '1234', '09:00'); check('wrong name -> NOT_FOUND', r.get('code') == 'NOT_FOUND', str(r)[:160])
-r = resched(BID, '테스트회원', '9999', '09:00'); check('wrong phone -> NOT_FOUND', r.get('code') == 'NOT_FOUND', str(r)[:160])
-r = resched('abc', '테스트회원', '1234', '09:00'); check('invalid id -> INVALID_INPUT', r.get('code') == 'INVALID_INPUT', str(r)[:160])
-r = resched('99999999', '테스트회원', '1234', '09:00'); check('missing booking -> NOT_FOUND', r.get('code') == 'NOT_FOUND', str(r)[:160])
-r = resched(BID, '', '1234', '09:00'); check('empty name -> AUTH_FAIL', r.get('code') == 'AUTH_FAIL', str(r)[:160])
+# 18c-2. 관리자 수동 시간 변경 (admin_reschedule_lesson)
+r = admin_resched('0000', 'choi', RD, '08:00', '09:40')
+check('admin reschedule wrong PIN -> UNAUTHORIZED', r.get('code') == 'UNAUTHORIZED', str(r)[:160])
+r = admin_resched('1004', 'nope', RD, '08:00', '09:40')
+check('admin reschedule invalid pro -> INVALID_PRO', r.get('code') == 'INVALID_PRO', str(r)[:160])
+r = admin_resched('1004', 'choi', RD, '10:20', '09:40')
+check('admin reschedule no booking at time -> NOT_FOUND', r.get('code') == 'NOT_FOUND', str(r)[:160])
+r = admin_resched('1004', 'choi', RD, '08:00', '08:00')
+check('admin reschedule same time -> SAME_TIME', r.get('code') == 'SAME_TIME', str(r)[:160])
+r = admin_resched('1004', 'choi', RD, '08:00', '11:00')
+check('admin reschedule lunch 11:00 -> INVALID_TIME', r.get('code') == 'INVALID_TIME', str(r)[:160])
+r = admin_resched('1004', 'choi', RD, '08:00', '10:40')
+check('admin reschedule 2-slot at block end 10:40 -> INVALID_DURATION', r.get('code') == 'INVALID_DURATION', str(r)[:160])
+r = admin_resched('1004', 'choi', RD, '08:00', '25:99')
+check('admin reschedule malformed time -> INVALID_TIME', r.get('code') == 'INVALID_TIME', str(r)[:160])
 
-r = resched(BID, '테스트회원', '1234', '08:00'); check('same time -> SAME_TIME', r.get('code') == 'SAME_TIME', str(r)[:160])
-r = resched(BID, '테스트회원', '1234', '11:00'); check('lunch 11:00 -> INVALID_TIME', r.get('code') == 'INVALID_TIME', str(r)[:160])
-r = resched(BID, '테스트회원', '1234', '10:40'); check('2-slot at block end -> INVALID_DURATION', r.get('code') == 'INVALID_DURATION', str(r)[:160])
-r = resched(BID, '테스트회원', '1234', '25:99'); check('malformed time -> INVALID_TIME', r.get('code') == 'INVALID_TIME', str(r)[:160])
-
+# 다른 회원 예약과 겹치면 거절
 r = book('choi', RD, '09:00', 1, '김철수', '5555')
-check('resched setup: other member 09:00', r.get('ok'), str(r)[:160])
-r = resched(BID, '테스트회원', '1234', '09:00'); check('taken slot -> SLOT_TAKEN', r.get('code') == 'SLOT_TAKEN', str(r)[:160])
+check('admin resched setup: other member 09:00', r.get('ok'), str(r)[:160])
+r = admin_resched('1004', 'choi', RD, '08:00', '09:00')
+check('admin reschedule target occupied -> SLOT_TAKEN', r.get('code') == 'SLOT_TAKEN', str(r)[:160])
+r = admin_resched('1004', 'choi', RD, '08:00', '08:40')
+check('admin reschedule 2-slot 08:40 hits occupied 09:00 -> SLOT_TAKEN',
+      r.get('code') == 'SLOT_TAKEN' and '09:00' in r.get('message', ''), str(r)[:200])
 
+# 예약불가 칸은 거절
 r = rpc('admin_add_block', {'p_pin': '1004', 'p_payload': {'date': RD, 'pro': 'choi', 'allDay': False,
                                                              'start': '09:20', 'end': '09:40', 'reason': '외부일정'}})[1]
 RS_BLK = r.get('block', {}).get('id')
-check('resched setup: block 09:20~09:40', r.get('ok'), str(r)[:160])
-r = resched(BID, '테스트회원', '1234', '09:20')
-check('blocked slot -> BLOCKED (with reason)', r.get('code') == 'BLOCKED' and '외부일정' in r.get('message', ''), str(r)[:200])
+check('admin resched setup: block 09:20~09:40', r.get('ok'), str(r)[:160])
+r = admin_resched('1004', 'choi', RD, '08:00', '09:20')
+check('admin reschedule blocked target -> BLOCKED (with reason)',
+      r.get('code') == 'BLOCKED' and '외부일정' in r.get('message', ''), str(r)[:200])
 if RS_BLK is not None:
     rpc('admin_remove_block', {'p_pin': '1004', 'p_payload': {'row': RS_BLK, 'date': RD}})
 
-r = resched(BID, '테스트회원', '1234', '09:40')
+# 2타임 묶음 통째로 이동: 08:00/08:20 -> 09:40/10:00
+r = admin_resched('1004', 'choi', RD, '08:00', '09:40')
 rs = r.get('rescheduled', {}) if isinstance(r, dict) else {}
-check('reschedule 2-slot 08:00 -> 09:40 ok', bool(r.get('ok')) and rs.get('slots') == ['09:40', '10:00']
-      and rs.get('oldStart') == '08:00' and rs.get('start') == '09:40' and rs.get('end') == '10:20' and rs.get('duration') == 2, str(r)[:300])
-check('reschedule message mentions new time', '09:40' in r.get('message', '') and '10:20' in r.get('message', ''), str(r)[:160])
-my2 = rpc('get_my_bookings', {'p_payload': {'name': '테스트회원', 'last4': '1234'}})[1]
-mb2 = next((x for x in my2.get('bookings', []) if x['date'] == RD), {})
-check('my bookings now 09:40~10:20 (duration 2)', mb2.get('start') == '09:40' and mb2.get('end') == '10:20' and mb2.get('duration') == 2, str(mb2)[:200])
+check('admin reschedule 2-slot 08:00 -> 09:40 ok', bool(r.get('ok')) and rs.get('slots') == ['09:40', '10:00']
+      and rs.get('oldStart') == '08:00' and rs.get('oldEnd') == '08:40'
+      and rs.get('start') == '09:40' and rs.get('end') == '10:20' and rs.get('duration') == 2, str(r)[:300])
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': '2026-12-21'})
+rows_admin = sorted((b['time'], b['name']) for b in d.get('bookings', []) if b['date'] == RD and b['pro'] == 'choi')
+check('admin get data: old 08:00/08:20 freed, new 09:40/10:00 (2 rows)',
+      rows_admin == [('09:00', '김철수'), ('09:40', '테스트회원'), ('10:00', '테스트회원')], str(rows_admin))
 w2 = rpc('member_week', {'p_week_start': '2026-12-21'})[1]
 times_choi = sorted(b['time'] for b in w2.get('bookings', []) if b['date'] == RD and b['pro'] == 'choi')
-check('member_week: old 08:00/08:20 freed, only 09:00 / 09:40 / 10:00 remain', times_choi == ['09:00', '09:40', '10:00'], str(times_choi))
+check('member_week shows moved slots only', times_choi == ['09:00', '09:40', '10:00'], str(times_choi))
 st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': '2026-12-21'})
-check('reschedule creates NO cancellation row', d.get('cancelsTotal') == CANCELS_BEFORE_RS, f"{d.get('cancelsTotal')} vs {CANCELS_BEFORE_RS}")
-rows_admin = [(b['time'], b['name'], b['last4']) for b in d.get('bookings', []) if b['date'] == RD and b['pro'] == 'choi']
-check('admin sees moved rows at 09:40/10:00 (old rows gone)', ('09:40', '테스트회원', '1234') in rows_admin and ('10:00', '테스트회원', '1234') in rows_admin
-      and all(t not in ('08:00', '08:20') for t, _, _ in rows_admin), str(rows_admin)[:200])
+check('admin reschedule creates NO cancellation row', d.get('cancelsTotal') == CANCELS_BEFORE_RS,
+      f"{d.get('cancelsTotal')} vs {CANCELS_BEFORE_RS}")
 
-r = resched(BID, '테스트회원', '1234', '09:20')
-check('overlap with own slot allowed (09:20/09:40)', bool(r.get('ok')) and r.get('rescheduled', {}).get('slots') == ['09:20', '09:40'], str(r)[:220])
-r = resched(BID, '테스트회원', '1234', '07:00')
-check('move to earlier time 07:00/07:20 ok', bool(r.get('ok')) and r.get('rescheduled', {}).get('slots') == ['07:00', '07:20'], str(r)[:220])
+# 자기 묶음과 겹치는 한 칸 앞/뒤 이동
+r = admin_resched('1004', 'choi', RD, '09:40', '09:20')
+check('admin reschedule 2-slot shift earlier with overlap -> 09:20/09:40',
+      bool(r.get('ok')) and r.get('rescheduled', {}).get('slots') == ['09:20', '09:40'], str(r)[:220])
+r = admin_resched('1004', 'choi', RD, '09:20', '09:40')
+check('admin reschedule 2-slot shift later with overlap -> 09:40/10:00',
+      bool(r.get('ok')) and r.get('rescheduled', {}).get('slots') == ['09:40', '10:00'], str(r)[:220])
 
-# 연속 최대 2타임: 같은 날 따로 잡힌 두 칸을 옮길 때 결과가 붙어 있어야 함
-ra = rpc('admin_book_lesson', {'p_pin': '1004', 'p_payload': {'pro': 'choi', 'date': RD, 'time': '12:00',
-                                                            'duration': 1, 'name': '박영희', 'last4': '7777'}})[1]
-rb2 = rpc('admin_book_lesson', {'p_pin': '1004', 'p_payload': {'pro': 'choi', 'date': RD, 'time': '12:40',
-                                                             'duration': 1, 'name': '박영희', 'last4': '7777'}})[1]
-check('resched setup: admin 12:00 + 12:40 (gap) for 박영희', ra.get('ok') and rb2.get('ok'), str(rb2)[:160])
-myk = rpc('get_my_bookings', {'p_payload': {'name': '박영희', 'last4': '7777'}})[1]
-klist = sorted([x for x in myk.get('bookings', []) if x['date'] == RD and x['pro'] == 'choi'], key=lambda x: x['start'])
-check('박영희 has 2 separate RD bookings 12:00 / 12:40', [x['start'] for x in klist] == ['12:00', '12:40'], str(klist)[:200])
-KID_1240 = next((x['id'] for x in klist if x['start'] == '12:40'), '0')
-KID_1200 = next((x['id'] for x in klist if x['start'] == '12:00'), '0')
-r = resched(KID_1240, '박영희', '7777', '13:00')
-check('resulting 2 times with gap (12:00 + 13:00) -> INVALID_DURATION', r.get('code') == 'INVALID_DURATION', str(r)[:220])
-r = resched(KID_1240, '박영희', '7777', '12:20')
-check('resulting 2 times consecutive (12:00 + 12:20) ok', bool(r.get('ok')) and r.get('rescheduled', {}).get('slots') == ['12:20'], str(r)[:220])
-myk2 = rpc('get_my_bookings', {'p_payload': {'name': '박영희', 'last4': '7777'}})[1]
-kg = next((x for x in myk2.get('bookings', []) if x['date'] == RD and x['pro'] == 'choi' and x['start'] == '12:00'), None)
-check('now grouped as one 2-slot booking 12:00~12:40', bool(kg) and kg.get('duration') == 2 and kg.get('end') == '12:40', str(kg)[:200])
-r = resched(kg['id'] if kg else KID_1200, '박영희', '7777', '12:40')
-check('2-slot group shift to 12:40 -> 12:40/13:00 ok', bool(r.get('ok')) and r.get('rescheduled', {}).get('slots') == ['12:40', '13:00'], str(r)[:220])
+# 1타임 예약 이동: 김철수 09:00 -> 12:40
+r = admin_resched('1004', 'choi', RD, '09:00', '12:40')
+rs1 = r.get('rescheduled', {}) if isinstance(r, dict) else {}
+check('admin reschedule 1-slot 09:00 -> 12:40 ok', bool(r.get('ok')) and rs1.get('slots') == ['12:40'] and rs1.get('duration') == 1
+      and rs1.get('start') == '12:40' and rs1.get('end') == '13:00' and rs1.get('name') == '김철수', str(r)[:260])
+myk = rpc('get_my_bookings', {'p_payload': {'name': '김철수', 'last4': '5555'}})[1]
+kb = next((x for x in myk.get('bookings', []) if x['date'] == RD), {})
+check('get_my_bookings: 김철수 now 12:40~13:00 (1 slot)',
+      kb.get('start') == '12:40' and kb.get('end') == '13:00' and kb.get('duration') == 1, str(kb)[:200])
 
-# 오늘 같은 날 변경 + 이미 지난 시간으로는 변경 불가 (오늘 아직 안 지난 칸이 2개 이상 있을 때)
-st, w0c = rpc('member_week', {'p_week_start': ''})
-TODAY_RS = w0c['today']; NOW_RS = w0c['now']; NOW_HM = NOW_RS[11:16]
-_choi_rs = w0c['pros'][0]
-from datetime import date as _d2
-_is_sat = (_d2.fromisoformat(TODAY_RS).weekday() == 6)
-_t_blocks = _choi_rs['saturday_blocks'] if _is_sat else _choi_rs['weekday_blocks']
-_t_slots = []
-for blk in _t_blocks:
-    _hh, _mm = int(blk['from_t'][:2]), int(blk['from_t'][3:5])
-    while True:
-        _tt = f'{_hh:02d}:{_mm:02d}'
-        if _tt > blk['to_t']: break
-        _t_slots.append(_tt)
-        _mm += 20
-        if _mm >= 60: _hh += 1; _mm -= 60
-FUT_T = [t for t in _t_slots if t > NOW_HM]
-PAST_T = [t for t in _t_slots if t <= NOW_HM]
-if len(FUT_T) >= 2:
-    _opens = []
-    for _tt in FUT_T[:2]:
-        rr = rpc('admin_add_block', {'p_pin': '1004', 'p_payload': {'date': TODAY_RS, 'pro': 'choi', 'open': True,
-                                                                     'allDay': False, 'start': _tt, 'end': _tt, 'reason': '보강'}})[1]
-        if rr.get('ok') and rr.get('block', {}).get('id') is not None:
-            _opens.append(rr['block']['id'])
-    rtb = book('choi', TODAY_RS, FUT_T[0], 1, '테스트회원', '1234')
-    check('same-day setup: book today future slot', rtb.get('ok'), str(rtb)[:220])
-    if rtb.get('ok'):
-        myt = rpc('get_my_bookings', {'p_payload': {'name': '테스트회원', 'last4': '1234'}})[1]
-        tb = next((x for x in myt.get('bookings', []) if x['date'] == TODAY_RS), None)
-        check('today booking flagged sameDay + has id', bool(tb) and tb.get('sameDay') is True and bool(tb.get('id')), str(tb)[:200])
-        if PAST_T and tb:
-            rp = resched(tb['id'], '테스트회원', '1234', PAST_T[-1])
-            check('new time already passed today -> PAST_SLOT', rp.get('code') == 'PAST_SLOT', str(rp)[:200])
-        else:
-            skip('new time already passed today -> PAST_SLOT', '(no past slot today)')
-        if tb:
-            rn = resched(tb['id'], '테스트회원', '1234', FUT_T[1])
-            check('same-day reschedule to later slot today ok', bool(rn.get('ok')) and rn.get('rescheduled', {}).get('start') == FUT_T[1], str(rn)[:220])
-            rpc('admin_cancel_lesson', {'p_pin': '1004', 'p_payload': {'pro': 'choi', 'date': TODAY_RS, 'time': FUT_T[1]}})
-    for _bid in _opens:
-        rpc('admin_remove_block', {'p_pin': '1004', 'p_payload': {'row': _bid, 'date': TODAY_RS}})
-else:
-    skip('same-day reschedule today', '(no 2 future slots left today)')
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': '2026-12-21'})
+check('admin reschedule still creates NO cancellation row', d.get('cancelsTotal') == CANCELS_BEFORE_RS,
+      f"{d.get('cancelsTotal')} vs {CANCELS_BEFORE_RS}")
 
 # 18c 정리 — 이 절에서 만든 예약 모두 취소 (취소기록은 19 에서 지움)
-for _t in ('07:00', '08:00', '09:20', '09:40'):
-    rpc('cancel_lesson', {'p_payload': {'pro': 'choi', 'date': RD, 'time': _t, 'name': '테스트회원', 'last4': '1234'}})
-for _t in ('09:00', '12:00', '12:20', '12:40', '13:00'):
-    rpc('admin_cancel_lesson', {'p_pin': '1004', 'p_payload': {'pro': 'choi', 'date': RD, 'time': _t}})
+for _nm, _l4 in (('테스트회원', '1234'), ('김철수', '5555')):
+    _my = rpc('get_my_bookings', {'p_payload': {'name': _nm, 'last4': _l4}})[1]
+    for x in (_my.get('bookings') or []):
+        if x['date'] == RD:
+            rpc('cancel_lesson', {'p_payload': {'pro': x['pro'], 'date': x['date'], 'time': x['start'], 'name': _nm, 'last4': _l4}})
 if RS_BLK is not None:
     rpc('admin_remove_block', {'p_pin': '1004', 'p_payload': {'row': RS_BLK, 'date': RD}})
 st, dw2 = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': '2026-12-21'})

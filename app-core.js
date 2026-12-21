@@ -683,16 +683,6 @@
     },
     bookLesson: function (payload) { return rpc('book_lesson', { p_payload: payload }); },
     cancelLesson: function (payload) { return rpc('cancel_lesson', { p_payload: payload }); },
-    /* 같은 날 · 같은 프로 안에서만 시간 변경 (p_new_date 없음). id = get_my_bookings 의 예약 id */
-    rescheduleLesson: function (payload) {
-      payload = payload || {};
-      return rpc('reschedule_lesson', {
-        p_booking_id: String(payload.id == null ? '' : payload.id),
-        p_name: payload.name || '',
-        p_phone: payload.phone || '',
-        p_new_time: payload.newTime || ''
-      });
-    },
     getMyBookings: function (payload) { return rpc('get_my_bookings', { p_payload: payload }); },
     adminGetData: function (pin, weekStart) {
       return rpc('admin_get_data', { p_pin: pin, p_week_start: weekStart || '' }).then(function (raw) {
@@ -703,6 +693,17 @@
     adminExportAll: function (pin) { return rpc('admin_export_all', { p_pin: pin }); },
     adminBookLesson: function (pin, payload) { return rpc('admin_book_lesson', { p_pin: pin, p_payload: payload }); },
     adminCancelLesson: function (pin, payload) { return rpc('admin_cancel_lesson', { p_pin: pin, p_payload: payload }); },
+    /* 관리자: 같은 날 · 같은 프로 안에서 예약 시간 수동 변경 (취소기록 없음) */
+    adminRescheduleLesson: function (pin, payload) {
+      payload = payload || {};
+      return rpc('admin_reschedule_lesson', {
+        p_pin: pin,
+        p_pro: payload.pro || '',
+        p_date: payload.date || '',
+        p_time: payload.time || '',
+        p_new_time: payload.newTime || ''
+      });
+    },
     adminAddBlock: function (pin, payload) { return rpc('admin_add_block', { p_pin: pin, p_payload: payload }); },
     adminRemoveBlock: function (pin, payload) { return rpc('admin_remove_block', { p_pin: pin, p_payload: payload }); },
     adminDeleteCancellation: function (pin, id) { return rpc('admin_delete_cancellation', { p_pin: pin, p_id: id }); },
