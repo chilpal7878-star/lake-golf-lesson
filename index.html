@@ -212,10 +212,12 @@
     .tag.today{background:var(--danger-soft);color:var(--danger);border-color:#F2CDCA;}
     .my-when{font-size:14.5px;font-weight:800;letter-spacing:-.02em;}
     .my-time{font-size:12.5px;color:var(--ink-2);margin-top:3px;font-weight:600;}
-    .my-actions{display:flex;justify-content:flex-end;margin-top:10px;}
-    .link-danger{border:1px solid #F0C9C5;background:#FFF6F5;color:var(--danger);border-radius:10px;
+    .my-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;}
+    .my-changenote{flex:1 1 auto;min-width:0;color:#DC2626;font-size:12px;font-weight:800;line-height:1.45;
+      letter-spacing:-.01em;word-break:keep-all;overflow-wrap:anywhere;}
+    .link-danger{flex:none;white-space:nowrap;border:1px solid #F0C9C5;background:#FFF6F5;color:var(--danger);border-radius:10px;
       padding:7px 12px;font-size:12.5px;font-weight:800;}
-    .my-callnote{background:var(--gold-soft);border:1px solid var(--gold-line);color:var(--gold);border-radius:12px;
+    .my-callnote{background:var(--gold-soft);border:1px solid var(--gold-line);color:#DC2626;border-radius:12px;
       padding:9px 12px;font-size:12px;font-weight:800;margin:0 0 12px;line-height:1.5;}
 
     /* ── 확인 팝업 ── */
@@ -875,7 +877,8 @@
             + '</div>'
             + '<div class="my-when">' + esc(b.dateLabel) + ' (' + esc(b.dow) + ') ' + esc(b.start) + ' ~ ' + esc(b.end) + '</div>'
             + '<div class="my-time">' + esc(durationText(b.duration)) + '</div>'
-            + '<div class="my-actions"><button type="button" class="link-danger" data-cancel="' + esc(key) + '">예약 취소</button></div>'
+            + '<div class="my-actions"><span class="my-changenote">당일 시간 변경은 매장으로 전화해 주세요.</span>'
+            + '<button type="button" class="link-danger" data-cancel="' + esc(key) + '">예약 취소</button></div>'
             + '</div>';
         }
       }
