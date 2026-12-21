@@ -2,7 +2,7 @@
 --  ⛳ 골프 레슨 예약 (최서인·이원 프로) — Supabase 스키마 / RPC
 -- ----------------------------------------------------------------------------
 --  · 테이블: bookings(예약내역) · cancellations(취소기록) · blocked_slots(예약불가)
---            holidays(음력·대체·임시 공휴일) · admin_config(관리자 PIN·연동 키, 비공개)
+--            closures(휴장일) · holidays(음력·대체·임시 공휴일) · admin_config(관리자 PIN·연동 키, 비공개)
 --  · 모든 접근은 security definer RPC 로만. 테이블은 RLS 켜고 정책 없음(직접 접근 차단).
 --  · 앱(Code.gs)의 규칙을 그대로 옮겼습니다.
 --  · v2(2026-12-20): 회원관리 앱 자동 출석·차감 연동용 lesson_sync_feed,
@@ -22,6 +22,12 @@
 --    bookings·cancellations·blocked_slots·pros·holidays 가 바뀌면 rev 가 1 올라가고,
 --    realtime 공개 채널 lesson-sync 로 {rev} 브로드캐스트를 보냅니다(실패해도 저장은 그대로).
 --    member_week·admin_get_data 응답에도 현재 rev 를 함께 넣습니다(데이터와 같은 스냅샷).
+--  · v8(2026-12-22): 휴장일 public.closures + 관리자 `휴장일 설정` 탭.
+--    repeat_type 'once'(그 날 하루, date 필수) | 'monthly'(매달 반복, day_of_month 1~31 필수).
+--    매달 반복은 그 달에 없는 날(예: 2월 31일)이면 건너뜁니다(말일로 옮기지 않음).
+--    휴장일은 모든 프로 공통으로 막히고(이미 잡힌 예약은 유지), book_lesson·admin_book_lesson·
+--    admin_reschedule_lesson 은 HOLIDAY 로 거절합니다. admin_add_closure·admin_delete_closure 추가,
+--    member_week·admin_get_data·admin_export_all 응답에 closures 를 포함합니다.
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -67,6 +73,23 @@ create table if not exists public.blocked_slots (
 );
 create index if not exists blocked_slots_date_idx on public.blocked_slots (date);
 
+-- v8: 휴장일 — 모든 프로 공통. 'once' 는 date 하루, 'monthly' 는 매달 day_of_month 일.
+-- (monthly 의 date 는 참고용 시작일로 남길 수 있습니다.)
+create table if not exists public.closures (
+  id bigint generated always as identity primary key,
+  repeat_type text not null check (repeat_type in ('once','monthly')),
+  date date,
+  day_of_month int check (day_of_month between 1 and 31),
+  reason text not null default '',
+  created_at timestamptz not null default now(),
+  constraint closures_target_chk check (
+    (repeat_type = 'once' and date is not null and day_of_month is null)
+    or (repeat_type = 'monthly' and day_of_month is not null)
+  )
+);
+create unique index if not exists closures_once_date_uidx on public.closures (date) where repeat_type = 'once';
+create unique index if not exists closures_monthly_day_uidx on public.closures (day_of_month) where repeat_type = 'monthly';
+
 create table if not exists public.holidays (
   date date primary key,
   name text not null
@@ -98,6 +121,7 @@ update public.pros set off_days = '[0,1]'::jsonb
 alter table public.bookings      enable row level security;
 alter table public.cancellations enable row level security;
 alter table public.blocked_slots enable row level security;
+alter table public.closures      enable row level security;
 alter table public.holidays      enable row level security;
 alter table public.admin_config  enable row level security;
 alter table public.pros          enable row level security;
@@ -158,6 +182,10 @@ create trigger trg_sync_pros after insert or update or delete on public.pros
 
 drop trigger if exists trg_sync_holidays on public.holidays;
 create trigger trg_sync_holidays after insert or update or delete on public.holidays
+  for each statement execute function public.bump_sync_rev();
+
+drop trigger if exists trg_sync_closures on public.closures;
+create trigger trg_sync_closures after insert or update or delete on public.closures
   for each statement execute function public.bump_sync_rev();
 
 create or replace function public.lesson_rev()
@@ -501,6 +529,48 @@ language sql stable security definer set search_path = public, pg_temp as $$
     and (p_date_to is null or b.date <= p_date_to)
 $$;
 
+-- ── 휴장일 (v8) ─────────────────────────────────────────────────────────────
+-- 전체 목록 (매달 반복이 있어 주간과 무관하게 전체를 돌려줍니다 — 매달 반복 0, 한번만 1 순)
+create or replace function public.closures_json()
+returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'id', c.id,
+      'repeat', c.repeat_type,
+      'date', to_char(c.date, 'YYYY-MM-DD'),
+      'day_of_month', c.day_of_month,
+      'reason', c.reason,
+      'createdAt', to_char(c.created_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')
+    ) order by case when c.repeat_type = 'monthly' then 0 else 1 end,
+             c.day_of_month nulls last, c.date nulls last, c.id), '[]'::jsonb)
+  from public.closures c
+$$;
+
+-- 그 날짜의 휴장일 → {id, repeat, date, day_of_month, reason} 또는 null.
+-- 한번만(once) 날짜가 먼저, 없으면 매달 반복(monthly)의 day_of_month 가 그 달 며칠과 같은지 봅니다.
+-- (31일 반복은 31일이 있는 달에만 일치 — 2월에는 말일로 옮기지 않고 건너뜁니다.)
+create or replace function public.closure_for(p_date date)
+returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(
+    (select jsonb_build_object('id', c.id, 'repeat', c.repeat_type,
+        'date', to_char(c.date, 'YYYY-MM-DD'), 'day_of_month', c.day_of_month, 'reason', c.reason)
+       from public.closures c
+      where c.repeat_type = 'once' and c.date = p_date
+      order by c.id limit 1),
+    (select jsonb_build_object('id', c.id, 'repeat', c.repeat_type,
+        'date', to_char(c.date, 'YYYY-MM-DD'), 'day_of_month', c.day_of_month, 'reason', c.reason)
+       from public.closures c
+      where c.repeat_type = 'monthly' and c.day_of_month = extract(day from p_date)::int
+      order by c.id limit 1)
+  )
+$$;
+
+create or replace function public.is_closure_date(p_date date) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select p_date is not null and public.closure_for(p_date) is not null
+$$;
+
 -- 한 칸의 상태 → {blocked, reason, opened}
 create or replace function public.slot_state(p_blocks jsonb, p_pro text, p_date text, p_time text)
 returns jsonb
@@ -539,7 +609,7 @@ returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   v_today date := public.kr_today();
-  v_ws date; v_we date; v_bookings jsonb; v_blocks jsonb; v_pros jsonb;
+  v_ws date; v_we date; v_bookings jsonb; v_blocks jsonb; v_pros jsonb; v_closures jsonb;
 begin
   v_ws := public.resolve_week_start(p_week_start, v_today);
   v_we := v_ws + 6;
@@ -555,6 +625,7 @@ begin
   where b.date between v_ws and v_we;
 
   v_blocks := public.blocks_json(v_ws, v_we);
+  v_closures := public.closures_json();
 
   -- 회원 화면 프로 탭: 활성(active) 프로만, 정렬 순서대로
   select coalesce(jsonb_agg(jsonb_build_object(
@@ -575,6 +646,7 @@ begin
     'weekStart', to_char(v_ws, 'YYYY-MM-DD'),
     'bookings', v_bookings,
     'blocks', v_blocks,
+    'closures', v_closures,
     'pros', v_pros
   );
 end $$;
@@ -588,7 +660,7 @@ declare
   v_type text; v_slots text[]; v_idx int; v_times text[];
   v_now text; v_today_key text; v_blocks jsonb; v_st jsonb;
   v_t text; v_cnt int; v_overlap boolean; v_adjacent boolean;
-  v_dow text; v_date_s text; v_end_t text; v_msg text; v_reason text;
+  v_dow text; v_date_s text; v_end_t text; v_msg text; v_reason text; v_cl jsonb;
 begin
   v_name := public.norm_name(p_payload->>'name');
   v_last4 := public.norm_last4(p_payload->>'last4');
@@ -608,6 +680,14 @@ begin
   end if;
   if v_date is null then return public.fail_json('INVALID_DATE', '날짜를 선택해 주세요.'); end if;
   if v_time = '' then return public.fail_json('INVALID_TIME', '시간을 선택해 주세요.'); end if;
+
+  -- 휴장일이면 거절 (모든 프로 공통 · 한번만·매달 반복 모두)
+  v_cl := public.closure_for(v_date);
+  if v_cl is not null then
+    return public.fail_json('HOLIDAY',
+      '휴장일입니다.' || case when coalesce(v_cl->>'reason', '') <> '' then ' (' || (v_cl->>'reason') || ')' else '' end
+      || ' 다른 날짜를 선택해 주세요.');
+  end if;
 
   v_type := public.day_type(v_pro, v_date);
   if v_type = 'closed' then
@@ -1081,6 +1161,7 @@ begin
     'cancelsSameDay', v_same,
     'cancelsByPro', v_bypro,
     'lessonStats', v_stats,
+    'closures', public.closures_json(),
     'pros', v_pros
   );
 end $$;
@@ -1149,7 +1230,8 @@ begin
     'today', public.kr_today_key(),
     'bookings', v_bookings,
     'cancels', v_cancels,
-    'blocks', v_blocks
+    'blocks', v_blocks,
+    'closures', public.closures_json()
   );
 end $$;
 
@@ -1162,6 +1244,7 @@ declare
   v_type text; v_slots text[]; v_idx int; v_times text[];
   v_now text; v_blocks jsonb; v_st jsonb; v_t text; v_date_s text;
   v_dow text; v_end_t text; v_msg text; v_reason text; v_reg_note text; v_st0 jsonb;
+  v_cl jsonb;
 begin
   if not public.admin_check_pin(p_pin) then
     return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
@@ -1183,6 +1266,14 @@ begin
   end if;
   if v_date is null then return public.fail_json('INVALID_DATE', '날짜를 선택해 주세요.'); end if;
   if v_time = '' then return public.fail_json('INVALID_TIME', '시간을 선택해 주세요.'); end if;
+
+  -- 휴장일이면 대리 예약도 거졀 (휴장일 설정에서 삭제한 뒤 예약)
+  v_cl := public.closure_for(v_date);
+  if v_cl is not null then
+    return public.fail_json('HOLIDAY',
+      '휴장일입니다.' || case when coalesce(v_cl->>'reason', '') <> '' then ' (' || (v_cl->>'reason') || ')' else '' end
+      || ' [휴장일 설정]에서 해제한 뒤 예약해 주세요.');
+  end if;
 
   v_type := public.day_type(v_pro, v_date);
   if v_type = 'closed' then
@@ -1358,7 +1449,7 @@ declare
   v_now text; v_type text; v_slots text[]; v_idx int;
   v_new_times text[]; v_t text; v_k int;
   v_blocks jsonb; v_st jsonb; v_reason text; v_msg text;
-  v_end_t text;
+  v_end_t text; v_cl jsonb;
 begin
   if not public.admin_check_pin(p_pin) then
     return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
@@ -1380,6 +1471,14 @@ begin
   end if;
   if v_new_time !~ '^[0-2][0-9]:[0-5][0-9]$' then
     return public.fail_json('INVALID_TIME', '변경할 시간을 선택해 주세요.');
+  end if;
+
+  -- 휴장일에는 시간을 옮길 수 없음
+  v_cl := public.closure_for(v_date);
+  if v_cl is not null then
+    return public.fail_json('HOLIDAY',
+      '휴장일입니다.' || case when coalesce(v_cl->>'reason', '') <> '' then ' (' || (v_cl->>'reason') || ')' else '' end
+      || ' 시간을 변경할 수 없습니다.');
   end if;
 
   v_date_s := to_char(v_date, 'YYYY-MM-DD');
@@ -1611,6 +1710,100 @@ begin
     'message', case when v_was_open
       then '임시 오픈을 취소했습니다. (그 시간은 다시 정기휴무/예약불가)'
       else '차단을 해제했습니다.' end);
+end $$;
+
+-- ── 관리자: 휴장일 추가 (한번만 · 매달 반복) ────────────────────────────────
+-- p_payload: {date:'YYYY-MM-DD', repeat:'once'|'monthly', reason:''}
+--  · once: 그 날짜 하루 휴장. 같은 날짜가 이미 있으면 DUPLICATE.
+--  · monthly: date 의 일(day)을 day_of_month 로 저장해 매달 그 일마다 휴장. 이미 있으면 DUPLICATE.
+create or replace function public.admin_add_closure(p_pin text, p_payload jsonb)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_date date; v_date_s text; v_repeat text; v_reason text;
+  v_day int; v_id bigint; v_dup boolean;
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
+  end if;
+
+  v_date := public.norm_date(p_payload->>'date');
+  if v_date is null then return public.fail_json('INVALID_DATE', '날짜를 선택해 주세요.'); end if;
+
+  v_repeat := lower(btrim(coalesce(p_payload->>'repeat', '')));
+  if v_repeat = '' then v_repeat := 'once'; end if;
+  if v_repeat not in ('once', 'monthly') then
+    return public.fail_json('INVALID_REPEAT', '반복은 한번만 또는 매달 반복 중에서 선택해 주세요.');
+  end if;
+
+  v_reason := btrim(regexp_replace(coalesce(p_payload->>'reason', ''), '\s+', ' ', 'g'));
+  if char_length(v_reason) > 60 then return public.fail_json('INVALID_REASON', '사유는 60자 이내로 입력해 주세요.'); end if;
+
+  v_date_s := to_char(v_date, 'YYYY-MM-DD');
+  v_day := extract(day from v_date)::int;
+
+  if v_repeat = 'once' then
+    select exists(select 1 from public.closures c where c.repeat_type = 'once' and c.date = v_date) into v_dup;
+    if v_dup then
+      return public.fail_json('DUPLICATE', v_date_s || ' 날짜는 이미 휴장일로 등록되어 있습니다.');
+    end if;
+    begin
+      insert into public.closures(repeat_type, date, day_of_month, reason)
+      values ('once', v_date, null, v_reason) returning id into v_id;
+    exception when unique_violation then
+      return public.fail_json('DUPLICATE', v_date_s || ' 날짜는 이미 휴장일로 등록되어 있습니다.');
+    end;
+  else
+    select exists(select 1 from public.closures c where c.repeat_type = 'monthly' and c.day_of_month = v_day) into v_dup;
+    if v_dup then
+      return public.fail_json('DUPLICATE', '매월 ' || v_day || '일은 이미 휴장일로 등록되어 있습니다.');
+    end if;
+    begin
+      insert into public.closures(repeat_type, date, day_of_month, reason)
+      values ('monthly', v_date, v_day, v_reason) returning id into v_id;
+    exception when unique_violation then
+      return public.fail_json('DUPLICATE', '매월 ' || v_day || '일은 이미 휴장일로 등록되어 있습니다.');
+    end;
+  end if;
+
+  return jsonb_build_object(
+    'ok', true,
+    'message', case when v_repeat = 'monthly'
+      then '매월 ' || v_day || '일을 휴장일로 추가했습니다.'
+      else public.short_date(v_date) || '(' || public.dow_label(v_date) || ')을 휴장일로 추가했습니다.' end,
+    'closure', jsonb_build_object(
+      'id', v_id, 'repeat', v_repeat, 'date', v_date_s,
+      'day_of_month', case when v_repeat = 'monthly' then v_day else null end,
+      'reason', v_reason
+    )
+  );
+end $$;
+
+-- ── 관리자: 휴장일 삭제 ───────────────────────────────────────────────────
+create or replace function public.admin_delete_closure(p_pin text, p_id bigint)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_row public.closures;
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
+  end if;
+
+  delete from public.closures c where c.id = p_id returning c.* into v_row;
+  if v_row.id is null then
+    return public.fail_json('NOT_FOUND', '이미 삭제되었거나 없는 휴장일입니다. 새로고침 후 다시 시도해 주세요.');
+  end if;
+
+  return jsonb_build_object(
+    'ok', true,
+    'message', case when v_row.repeat_type = 'monthly'
+      then '매월 ' || v_row.day_of_month || '일 휴장일을 삭제했습니다.'
+      else public.short_date(v_row.date) || ' 휴장일을 삭제했습니다.' end,
+    'deleted', jsonb_build_object(
+      'id', v_row.id, 'repeat', v_row.repeat_type,
+      'date', to_char(v_row.date, 'YYYY-MM-DD'), 'day_of_month', v_row.day_of_month, 'reason', v_row.reason
+    )
+  );
 end $$;
 
 -- ── 관리자: 취소기록 삭제 (당일취소면 회원관리 앱의 차감도 자동 복구) ───────
@@ -1901,6 +2094,8 @@ revoke all on function public.admin_book_lesson(text, jsonb) from public;
 revoke all on function public.admin_cancel_lesson(text, jsonb) from public;
 revoke all on function public.admin_add_block(text, jsonb) from public;
 revoke all on function public.admin_remove_block(text, jsonb) from public;
+revoke all on function public.admin_add_closure(text, jsonb) from public;
+revoke all on function public.admin_delete_closure(text, bigint) from public;
 revoke all on function public.admin_delete_cancellation(text, bigint) from public;
 revoke all on function public.admin_save_pro(text, text, text, text, boolean, int, jsonb, jsonb, jsonb) from public;
 revoke all on function public.admin_delete_pro(text, text) from public;
@@ -1919,6 +2114,8 @@ grant execute on function public.admin_book_lesson(text, jsonb) to anon, authent
 grant execute on function public.admin_cancel_lesson(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_add_block(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_remove_block(text, jsonb) to anon, authenticated;
+grant execute on function public.admin_add_closure(text, jsonb) to anon, authenticated;
+grant execute on function public.admin_delete_closure(text, bigint) to anon, authenticated;
 grant execute on function public.admin_delete_cancellation(text, bigint) to anon, authenticated;
 grant execute on function public.admin_save_pro(text, text, text, text, boolean, int, jsonb, jsonb, jsonb) to anon, authenticated;
 grant execute on function public.admin_delete_pro(text, text) to anon, authenticated;

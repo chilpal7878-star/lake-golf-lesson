@@ -17,9 +17,9 @@
 | 파일 | 설명 |
 |---|---|
 | `index.html` | 회원용 예약 화면 (모바일 최적화) |
-| `admin.html` | 관리자 화면 — 같은 주소에 `?mode=admin`, PIN `1004` · `프로 관리` 탭(추가·수정·숨김·삭제 PIN 확인) · 상단 `📥 엑셀 백업`(전체 예약·취소·차단 CSV 내려받기) |
+| `admin.html` | 관리자 화면 — 같은 주소에 `?mode=admin`, PIN `1004` · 하단 탭 `시간표 관리`·`예약불가 관리`·`휴장일`·`레슨횟수`·`취소기록`·`프로 관리` · 상단 `📥 엑셀 백업`(전체 예약·취소·차단·휴장일 CSV 내려받기) |
 | `app-core.js` | 공용 코어 — 시간표·예약 규칙 계산(기존 `Code.gs` 이식) + Supabase RPC 연결 |
-| `supabase/schema.sql` | 테이블 7개 · RPC 17개 · 권한 설정 (SQL Editor에 한 번에 붙여넣기) |
+| `supabase/schema.sql` | 테이블 8개 · RPC 19개 · 권한 설정 (SQL Editor에 한 번에 붙여넣기) |
 
 ## 구조
 
@@ -27,17 +27,23 @@
   - `bookings` — 예약내역 (1칸=1줄, `(pro_id, date, time)` 유니크)
   - `cancellations` — 취소기록 (`same_day` = 당일취소)
   - `blocked_slots` — 예약불가 / 정기휴무 임시 오픈 (`pro_id` null = 전체)
+  - `closures` — 휴장일 (`repeat_type` `once` | `monthly`, `date`, `day_of_month` 1~31, `reason`). 모든 프로 공통 — 그 날 전체가 막힙니다.
   - `holidays` — 음력·대체·임시 공휴일 (양력 8개는 함수에 내장)
   - `admin_config` — 관리자 PIN·연동 키 (비공개, `admin_check_pin`·`lesson_sync_feed`로만 확인)
   - `pros` — 프로 목록과 기본 시간표(`weekday_blocks`·`saturday_blocks` jsonb, `off_days` 휴무 요일 jsonb, `active`·`sort_order`). 회원·관리자 화면의 프로 탭·시간표·통계·차단이 모두 여기서 동적으로 읽습니다.
-  - `sync_state` — 자동 새로고침용 변경 번호(`rev`). `bookings`·`cancellations`·`blocked_slots`·`pros`·`holidays` 가 바뀔 때마다 트리거(`bump_sync_rev`)가 `rev` 를 1 올리고, Realtime 공개 채널 `lesson-sync` 로 `{rev}` 브로드캐스트를 보냅니다(실패해도 저장은 그대로).
-- **RPC** (security definer, anon 실행 허용은 아래 17개만)
+  - `sync_state` — 자동 새로고침용 변경 번호(`rev`). `bookings`·`cancellations`·`blocked_slots`·`closures`·`pros`·`holidays` 가 바뀔 때마다 트리거(`bump_sync_rev`)가 `rev` 를 1 올리고, Realtime 공개 채널 `lesson-sync` 로 `{rev}` 브로드캐스트를 보냅니다(실패해도 저장은 그대로).
+- **RPC** (security definer, anon 실행 허용은 아래 19개만)
   - 회원: `member_week`, `book_lesson`, `cancel_lesson`, `get_my_bookings` (`reschedule_lesson`은 비활성화 — 호출하면 `DISABLED`만 반환), `lesson_rev` (변경 번호)
-  - 관리자(PIN 확인): `admin_get_data`, `admin_export_all`, `admin_book_lesson`, `admin_cancel_lesson`, `admin_reschedule_lesson`, `admin_add_block`, `admin_remove_block`, `admin_delete_cancellation`, `admin_save_pro`, `admin_delete_pro`
+  - 관리자(PIN 확인): `admin_get_data`, `admin_export_all`, `admin_book_lesson`, `admin_cancel_lesson`, `admin_reschedule_lesson`, `admin_add_block`, `admin_remove_block`, `admin_add_closure`, `admin_delete_closure`, `admin_delete_cancellation`, `admin_save_pro`, `admin_delete_pro`
   - 회원관리 연동(연동 키 확인): `lesson_sync_feed` — 예약(1~2타임)·당일취소 목록을 돌려줍니다. `admin_config.sync_key` 값은 공개 저장소에 적지 않고 DB에만 넣습니다.
 - **시간 변경** (2026-12-21): **회원 셀프 시간 변경은 비활성화**했습니다 — 회원 `내 예약`은 조회·취소만 되고 `시간 변경` 버튼·패널은 없습니다. 모달 위쪽 안내 박스와 각 예약 카드의 `예약 취소` 버튼 왼쪽에 `당일 시간 변경은 매장으로 전화해 주세요.`가 붉은 글씨(`#DC2626`)로 보입니다. 남아 있는 호출도 `reschedule_lesson`이 `{ok:false, code:'DISABLED', message:'시간 변경은 담당 프로에게 직접 문의해 주세요.'}`를 반환합니다.
 - **관리자 수동 시간 변경**: 관리자 시간표에서 예약된 칸을 누르면 나오는 시트의 `시간 변경` 버튼으로 **같은 날짜 · 같은 프로 안의 빈 시간**으로 옮깁니다(다른 날짜·다른 프로 변경 불가). RPC `admin_reschedule_lesson(p_pin, p_pro, p_date, p_time, p_new_time)` — PIN 확인 후 1~2칸 예약 묶음을 통째로 옮기며, 옮길 칸이 그 프로 시간표에 있고 예약불가·다른 예약과 겹치지 않아야 합니다(자기 묶음과 겹치는 한 칸 앞/뒤 이동은 허용). `bookings.time`만 바꾸고 **취소기록은 만들지 않습니다(당일 취소 차감 없음)**.
 - **프로 관리**: 관리자 `프로 관리` 탭 — 프로 추가·수정(이름, 배지, **휴무 요일 체크박스(월~일)**, 평일/토요일 시간 블록(시간대 라벨은 오전/오후/저녁/종일 드롭다운), 정렬, 활성)·숨김/다시 보이기·삭제. 삭제는 관리자 비밀번호(4자리)를 먼저 확인하고, 틀리면 삭제하지 않습니다. 숨김은 회원 화면 탭에서만 빠지고 예약·취소 기록과 통계는 남습니다.
+- **휴장일** (`public.closures`, 2026-12-22 v8): 관리자 하단 탭 `예약불가 관리` 옆의 **`휴장일`** 탭(`#tabClosures`)에서 날짜를 고르고 **한번만** | **매달 반복**, 사유(선택)를 적어 추가합니다. 등록된 휴장일은 목록 카드로 보이고 `삭제`로 지웁니다.
+  - `once`: 그 날짜 하루만. `monthly`: 선택한 날짜의 일(1~31)을 `day_of_month` 로 저장해 매달 그 일마다. **그 달에 없는 날(예: 2월 31일)은 말일로 옮기지 않고 건너뜁니다.**
+  - 휴장일은 모든 프로 공통 — 그 날 모든 프로의 모든 칸이 회원 화면에서 `휴장일`(사유가 있으면 `휴장일 · 사유`)로 보이고 예약할 수 없습니다. **이미 잡힌 예약은 숨기지 않고 그대로 유지**됩니다.
+  - `book_lesson`·`admin_book_lesson`·`admin_reschedule_lesson` 은 휴장일 날짜를 `HOLIDAY` 로 거절합니다. 같은 once 날짜·같은 monthly 일은 `DUPLICATE`.
+  - `member_week`·`admin_get_data`·`admin_export_all` 응답에 `closures` 배열이 함께 내려옵니다. `closures` 변경도 `sync_state.rev` 를 올려 열려 있는 화면이 자동으로 새로고침됩니다.
 - **프로별 휴무 요일** (`public.pros.off_days`, 정수 배열 `0=일 … 6=토`): 새 프로 기본값은 `[0,1]`(일·월 휴무, 기존 최서인·이원과 동일). 체크한 요일은 그 프로만 정기휴무(`CLOSED_DAY`)가 되고, 프로마다 다르게 지정할 수 있습니다(예: 수요일 휴무 · 월·일 오픈). 모두 해제하면 연중무휴(`[]`). 일요일이 휴무가 아니면 토요일 시간 블록으로 운영하고, 관리자의 `[이 시간 열기]` 임시 오픈은 지금처럼 정기휴무 요일에도 예약할 수 있습니다.
 - **취소기록 삭제**: 관리자 `취소기록` 탭 각 카드의 `삭제` → 관리자 비밀번호(4자리) 확인 후 `admin_delete_cancellation`이 취소 기록을 지웁니다. 당일취소를 지우면 회원관리 앱의 자동 차감도 다음 동기화에 복구됩니다.
 - **엑셀 백업**: 관리자 화면 상단 `📥 엑셀 백업` → `골프레슨_백업_YYYY-MM-DD.csv` (UTF-8 BOM, 엑셀에서 한글 안 깨짐). `admin_export_all`이 `bookings`·`cancellations`·`blocked_slots` **전체**를 돌려줍니다.

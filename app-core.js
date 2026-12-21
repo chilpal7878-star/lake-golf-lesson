@@ -28,6 +28,7 @@
 
   var ADMIN_LABELS = ['마감', '휴무', '예약불가'];
   var BLOCK_LABEL = '예약불가';
+  var CLOSURE_LABEL = '휴장일';
   var DOW_LABEL = ['일', '월', '화', '수', '목', '금', '토'];
   var DEFAULT_OFF_DAYS = [0, 1];   /* 프로에 휴무 요일 정보가 없을 때 기본값: 일·월 휴무 */
   var REGULAR_CLOSED_LABEL = '정기휴무';
@@ -425,6 +426,65 @@
     return out;
   }
 
+  /* ────────────────────────── 휴장일 (closures, v8) ──────────────────────────
+   *  DB 응답(raw.closures) → 화면용 목록. repeat: 'once'(그 날 하루) | 'monthly'(매달 반복).
+   *  monthly 는 dayOfMonth(1~31)가 같고, 그 달에 없는 날(예: 2월 31일)이면 해당 없음(건너뜀). */
+  function closureDayOf_(date) {
+    var p = String(date || '').split('-');
+    return Number(p[2]) || 0;
+  }
+
+  function normalizeClosures(list) {
+    var out = [];
+    for (var i = 0; i < (list || []).length; i++) {
+      var c = list[i] || {};
+      var repeat = String(c.repeat != null ? c.repeat : (c.repeat_type != null ? c.repeat_type : 'once')).trim().toLowerCase();
+      if (repeat !== 'monthly') repeat = 'once';
+      var date = normDate_(c.date);
+      var dom = Number(c.day_of_month != null ? c.day_of_month : c.dayOfMonth);
+      if (repeat === 'monthly') {
+        if (!(dom >= 1 && dom <= 31) && date) dom = closureDayOf_(date);
+        if (!(dom >= 1 && dom <= 31)) continue;
+      } else if (!date) continue;
+      out.push({
+        id: c.id,
+        repeat: repeat,
+        date: date,
+        dayOfMonth: repeat === 'monthly' ? dom : 0,
+        reason: String(c.reason == null ? '' : c.reason).trim(),
+        createdAt: c.createdAt || ''
+      });
+    }
+    out.sort(function (a, b) {
+      if (a.repeat !== b.repeat) return a.repeat === 'monthly' ? -1 : 1;
+      if (a.repeat === 'monthly') return a.dayOfMonth - b.dayOfMonth;
+      return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0);
+    });
+    return out;
+  }
+
+  /** 그 날짜의 휴장일 (한번만 날짜 먼저, 없으면 매달 반복 dayOfMonth 일치) — 없으면 null */
+  function closureFor_(closures, date) {
+    if (!closures || !closures.length) return null;
+    var d = normDate_(date);
+    if (!d) return null;
+    var i;
+    for (i = 0; i < closures.length; i++) {
+      if (closures[i].repeat === 'once' && closures[i].date === d) return closures[i];
+    }
+    var day = closureDayOf_(d);
+    for (i = 0; i < closures.length; i++) {
+      if (closures[i].repeat === 'monthly' && closures[i].dayOfMonth === day) return closures[i];
+    }
+    return null;
+  }
+
+  /** 표시 문구: 사유가 있으면 '휴장일 · 사유', 없으면 '휴장일' */
+  function closureLabel_(c) {
+    if (!c) return '';
+    return c.reason ? CLOSURE_LABEL + ' · ' + c.reason : CLOSURE_LABEL;
+  }
+
   function normTime_(v) {
     if (v === null || v === undefined || v === '') return '';
     var s = String(v).trim().replace(/\s+/g, '');
@@ -466,12 +526,13 @@
   }
 
   /** 한 프로 · 하루치 예약 현황 (Code.gs buildDayGrid_ 이식) */
-  function buildDayGrid_(proId, date, occ, nowKey, blocks) {
+  function buildDayGrid_(proId, date, occ, nowKey, blocks, closures) {
     var type = dayTypeFor_(proId, date);
     var regular = isProOffDay_(proId, date);
     var proOffDays = offDaysOf_(proId);
-    if (type === 'closed') return { type: 'closed', regularClosed: regular, offDays: proOffDays, opened: false, blocks: [], rests: [], slots: [] };
+    if (type === 'closed') return { type: 'closed', regularClosed: regular, offDays: proOffDays, opened: false, closure: null, blocks: [], rests: [], slots: [] };
 
+    var closure = closureFor_(closures, date);
     blocks = blocks || [];
     var blockList = blocksFor_(proId, type);
     var slots = [];
@@ -482,22 +543,28 @@
         var t = toHHMM_(m);
         var row = occ[key_(proId, date, t)];
         var isPast = (date + ' ' + t) <= nowKey;
+        /* 휴장일: 모든 프로의 모든 칸(이미 지난 칸 제외)을 blocked 로 — 이미 예약된 칸(row)은 그대로 유지 */
         var st = row || isPast ? { blocked: false, reason: '', opened: false }
-          : slotStateFor_(blocks, proId, date, t);
-        var regBlocked = !row && !isPast && !st.blocked && regular && !st.opened;
-        if (regular && st.opened) openedAny = true;
+          : (closure ? { blocked: true, reason: closure.reason || '', opened: false }
+                     : slotStateFor_(blocks, proId, date, t));
+        var regBlocked = !closure && !row && !isPast && !st.blocked && regular && !st.opened;
+        if (!closure && regular && st.opened) openedAny = true;
         var status = row ? 'booked'
           : (isPast ? 'past' : ((st.blocked || regBlocked) ? 'blocked' : 'open'));
         var label = row ? displayName_(row.name)
           : (status === 'blocked'
-            ? (st.blocked
-              ? (st.reason ? BLOCK_LABEL + ' · ' + st.reason : BLOCK_LABEL)
-              : BLOCK_LABEL + ' · ' + REGULAR_CLOSED_LABEL)
+            ? (closure ? closureLabel_(closure)
+              : (st.blocked
+                ? (st.reason ? BLOCK_LABEL + ' · ' + st.reason : BLOCK_LABEL)
+                : BLOCK_LABEL + ' · ' + REGULAR_CLOSED_LABEL))
             : '');
+        var isClosureSlot = !!(closure && status === 'blocked');
         slots.push({
           t: t, b: b, s: status, n: label, p: '',
           reg: regBlocked ? 1 : 0,
-          op: (regular && st.opened && !st.blocked) ? 1 : 0
+          op: (!closure && regular && st.opened && !st.blocked) ? 1 : 0,
+          cl: isClosureSlot ? 1 : 0,
+          clId: isClosureSlot ? closure.id : null
         });
         bySlot.push(row || null);
       }
@@ -522,9 +589,14 @@
 
     return {
       type: type,
-      regularClosed: regular,
+      regularClosed: closure ? false : regular,
       offDays: proOffDays,
       opened: openedAny,
+      closure: closure ? {
+        id: closure.id, repeat: closure.repeat, date: closure.date,
+        dayOfMonth: closure.dayOfMonth, reason: closure.reason,
+        label: closureLabel_(closure)
+      } : null,
       blocks: blockList.map(function (x) { return x.label; }),
       rests: restsFor_(proId, type),
       slots: slots
@@ -547,6 +619,7 @@
     }
     var occ = occMap_(rows);
     var blocks = normalizeBlocks(raw.blocks);
+    var closures = normalizeClosures(raw.closures);
     var start = resolveWeekStart_(raw.weekStart || weekStartDate, today);
     var days = weekDays_(start);
 
@@ -562,7 +635,7 @@
     var grid = {};
     for (var p = 0; p < prosOrder_.length; p++) {
       var pid = prosOrder_[p];
-      grid[pid] = days.map(function (d) { return buildDayGrid_(pid, d.date, occ, nowKey, blocks); });
+      grid[pid] = days.map(function (d) { return buildDayGrid_(pid, d.date, occ, nowKey, blocks, closures); });
     }
 
     var index = Math.round(daysBetween_(weekStartFor_(today), start) / 7);
@@ -606,7 +679,8 @@
         maxBookingSlots: MAX_BOOKING_SLOTS
       },
       _rows: rows,
-      _blocks: blocks
+      _blocks: blocks,
+      closures: closures
     };
   }
 
@@ -709,6 +783,8 @@
     },
     adminAddBlock: function (pin, payload) { return rpc('admin_add_block', { p_pin: pin, p_payload: payload }); },
     adminRemoveBlock: function (pin, payload) { return rpc('admin_remove_block', { p_pin: pin, p_payload: payload }); },
+    adminAddClosure: function (pin, payload) { return rpc('admin_add_closure', { p_pin: pin, p_payload: payload || {} }); },
+    adminDeleteClosure: function (pin, id) { return rpc('admin_delete_closure', { p_pin: pin, p_id: id }); },
     adminDeleteCancellation: function (pin, id) { return rpc('admin_delete_cancellation', { p_pin: pin, p_id: id }); },
     adminSavePro: function (pin, payload) {
       payload = payload || {};
@@ -993,6 +1069,8 @@
     buildSchedule: buildSchedule,
     buildAdminData: buildAdminData,
     normalizeBlocks: normalizeBlocks,
+    normalizeClosures: normalizeClosures,
+    closureFor: closureFor_,
     Live: Live
   };
 })(typeof window !== 'undefined' ? window : this);

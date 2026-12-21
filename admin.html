@@ -117,8 +117,12 @@
     .day-tab.is-on .day-date{color:#fff;}
     .day-tab.is-closed .day-badge{color:#8A958C;}
     .day-tab.is-closed:not(.is-on){background:#F7F8F7;}
+    .day-tab.is-closure .day-badge{color:#C04A2A;}
+    .day-tab.is-closure:not(.is-on){background:#FFF6F4;}
     .day-note{margin:0 0 8px;padding:9px 12px;border:1px solid var(--line);border-radius:11px;
       background:#F7F8F7;color:#5C6B60;font-size:11.5px;font-weight:600;line-height:1.5;}
+    .day-note.closure{background:var(--danger-soft);border-color:#F2CDCA;color:#8C2A22;}
+    .day-note.closure b{font-weight:800;color:var(--danger);}
 
     /* ── 시간표 ── */
     .grid{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;}
@@ -302,12 +306,13 @@
     .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;
       background:rgba(255,255,255,.96);border-top:1px solid var(--line);
       padding:6px 6px calc(6px + env(safe-area-inset-bottom));backdrop-filter:blur(8px);}
-    .tabbar-inner{display:flex;width:100%;max-width:560px;margin:0 auto;gap:4px;}
-    .tabbar-btn{flex:1;border:0;background:transparent;border-radius:11px;padding:7px 1px;font-size:11px;font-weight:800;
+    .tabbar-inner{display:flex;width:100%;max-width:560px;margin:0 auto;gap:2px;}
+    .tabbar-btn{flex:1;border:0;background:transparent;border-radius:11px;padding:7px 0;font-size:10.5px;font-weight:800;
       color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px;
-      white-space:nowrap;letter-spacing:-.03em;min-width:0;}
+      white-space:nowrap;letter-spacing:-.045em;min-width:0;}
     .tabbar-btn b{font-size:15px;line-height:1;font-weight:400;}
-    @media (max-width:370px){.tabbar-btn{font-size:10px;letter-spacing:-.04em;}}
+    @media (max-width:400px){.tabbar-btn{font-size:9.5px;letter-spacing:-.05em;}}
+    @media (max-width:340px){.tabbar-btn{font-size:9px;letter-spacing:-.06em;}}
     .tabbar-btn.is-on{background:var(--green-soft);color:var(--green);}
 
     /* ── 바텀시트 / 팝업 ── */
@@ -438,6 +443,26 @@
       <div id="blockList"></div>
     </section>
 
+    <section id="tabClosures" hidden>
+      <div class="sec-title"><h2>휴장일 설정</h2><span id="closureCount"></span></div>
+      <p class="hint" style="margin:0 2px 10px;font-size:11.5px;color:var(--muted);line-height:1.55">휴장일로 등록한 날은 <b>모든 프로</b>의 시간이 회원 화면에서 <b>'휴장일'</b>로 막히고 예약할 수 없습니다. 이미 잡아 둔 예약은 그대로 유지됩니다.</p>
+      <div class="box" id="closureForm">
+        <h3>휴장일 추가</h3>
+        <p class="hint">날짜를 고르고 그날 하루만인지, 매달 같은 날 반복인지 선택하세요.</p>
+        <div class="field"><label for="clDate">날짜</label><input id="clDate" type="date"></div>
+        <div class="field"><label>반복</label>
+          <div class="seg" id="clRepeatSeg" style="margin-bottom:0">
+            <button type="button" class="seg-btn is-on" data-clrepeat="once">한번만</button>
+            <button type="button" class="seg-btn" data-clrepeat="monthly">매달 반복</button>
+          </div>
+        </div>
+        <p class="hint" id="clRepeatNote" style="margin-top:6px">선택한 날짜 하루만 휴장일입니다.</p>
+        <div class="field"><label for="clReason">사유 (선택)</label><input id="clReason" type="text" maxlength="50" placeholder="예: 정기 휴장, 내부 공사"></div>
+        <button type="button" class="btn-outline" id="clAdd">휴장일 추가</button>
+      </div>
+      <div id="closureList"></div>
+    </section>
+
     <section id="tabStats" hidden>
       <div class="sec-title"><h2>레슨횟수</h2><span id="statsTop"></span></div>
       <nav class="cpro-tabs" id="statsProTabs" aria-label="담당 프로별 레슨횟수">
@@ -490,6 +515,7 @@
       <div class="tabbar-inner">
         <button type="button" class="tabbar-btn is-on" id="tabBtnTimetable" data-tab="timetable"><b>▦</b>시간표 관리</button>
         <button type="button" class="tabbar-btn" id="tabBtnBlocks" data-tab="blocks"><b>⊘</b>예약불가 관리</button>
+        <button type="button" class="tabbar-btn" id="tabBtnClosures" data-tab="closures"><b>📅</b>휴장일</button>
         <button type="button" class="tabbar-btn" id="tabBtnStats" data-tab="stats"><b>∑</b>레슨횟수</button>
         <button type="button" class="tabbar-btn" id="tabBtnCancels" data-tab="cancels"><b>↺</b>취소기록</button>
         <button type="button" class="tabbar-btn" id="tabBtnPros" data-tab="pros"><b>👤</b>프로 관리</button>
@@ -515,7 +541,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261221c"></script>
+  <script src="app-core.js?v=20261222a"></script>
   <script>
   (function () {
     'use strict';
@@ -529,6 +555,7 @@
       loading: false, error: '', cancelFilter: 'all', cancelPro: 'all', slot: null, sheetUrl: '',
       statsPro: 'all', statsMonth: '',   // 레슨횟수 탭: 프로 필터 · 선택한 달(YYYY-MM, 비우면 이번 달)
       blockMode: 'block',         // 'block' = 차단 추가 / 'open' = 일·월 임시 오픈
+      closureRepeat: 'once',      // 휴장일 설정: 'once' = 한번만 / 'monthly' = 매달 반복
       proEditId: '',              // 프로 관리: 수정 중인 프로 id (빈 값 = 새 프로)
       rs: null                    // 예약된 칸 → 시간 변경 패널 상태
     };
@@ -805,9 +832,11 @@
         action = '';
       } else if (s.s === 'blocked') {
         name = esc(s.n || '예약불가');
-        action = s.reg
-          ? '<span class="slot-action">열기</span>'
-          : '<span class="slot-action ghost">해제</span>';
+        action = s.cl
+          ? '<span class="slot-action ghost">휴장일</span>'
+          : (s.reg
+            ? '<span class="slot-action">열기</span>'
+            : '<span class="slot-action ghost">해제</span>');
       } else if (s.s === 'past') {
         sub = '지난 시간';
       } else {
@@ -831,7 +860,11 @@
       var heads = '';
       var openCnt = 0;
       for (var q = 0; q < day.slots.length; q++) if (day.slots[q].s === 'open') openCnt++;
-      if (day.regularClosed && !openCnt) {
+      if (day.closure) {
+        heads = '<div class="day-note closure"><b>휴장일</b>'
+          + (day.closure.reason ? ' · ' + esc(day.closure.reason) : '')
+          + ' — 이 날은 모든 프로의 레슨을 운영하지 않습니다. <b>휴장일 설정</b> 탭에서 삭제할 수 있습니다.</div>';
+      } else if (day.regularClosed && !openCnt) {
         heads = '<div class="day-note">정기휴무일(' + esc(offDaysLabel(day.offDays)) + ')입니다. 칸을 누르면 <b>[이 시간 열기]</b>로 회원에게 열어 줄 수 있습니다.</div>';
       }
       var html = heads, blockAt = -1;
@@ -861,7 +894,7 @@
         }
         var on = p.id === activePro;
         var meta = !day.slots.length ? '휴무'
-          : (open ? '예약 ' + booked + ' · 가능 ' + open : (day.regularClosed ? '휴무' : '예약 ' + booked + ' · 마감'));
+          : (day.closure ? '휴장일' : (open ? '예약 ' + booked + ' · 가능 ' + open : (day.regularClosed ? '휴무' : '예약 ' + booked + ' · 마감')));
         var tag = p.period ? esc(p.period) + (p.active === false ? ' · 숨김' : '') : (p.active === false ? '숨김' : '');
         html += '<button type="button" class="pro-tab' + (on ? ' is-on' : '') + '" data-pro="' + esc(p.id) + '"'
           + ' aria-pressed="' + (on ? 'true' : 'false') + '">'
@@ -888,14 +921,16 @@
         if (i === activeIndex) cls += ' is-on';
         if (d.isPastDay) cls += ' is-past';
         if (d.holiday) cls += ' is-holiday';
+        if (day.closure) cls += ' is-closure';
         if (day.regularClosed && !openCnt) cls += ' is-closed';
         if (d.holiday || num(d.dowNum) === 0) cls += ' is-red';
         else if (num(d.dowNum) === 6) cls += ' is-blue';
         var badge = d.isPastDay ? '지난 날'
-          : (day.regularClosed
-            ? (booked ? booked + '건' : (openCnt ? openCnt + '칸 열림' : '휴무'))
-            : (d.holiday ? d.holiday
-              : (booked ? booked + '건' : (day.slots.length && !openCnt ? '마감' : '여유'))));
+          : (day.closure ? '휴장일'
+            : (day.regularClosed
+              ? (booked ? booked + '건' : (openCnt ? openCnt + '칸 열림' : '휴무'))
+              : (d.holiday ? d.holiday
+                : (booked ? booked + '건' : (day.slots.length && !openCnt ? '마감' : '여유')))));
         html += '<button type="button" class="' + cls + '" data-day="' + i + '">'
           + '<span class="day-dow">' + esc(d.dow) + '</span>'
           + '<span class="day-date">' + esc(d.dateLabel) + '</span>'
@@ -944,6 +979,7 @@
       if (!state.data) return;
       renderTimetablePart();
       renderBlocks();
+      renderClosures();
       renderStats();
       renderCancels();
       renderPros();
@@ -961,6 +997,7 @@
       if (!state.data) return;
       renderTimetablePart();
       if (state.tab === 'blocks') renderBlocks();
+      else if (state.tab === 'closures') renderClosures();
       else if (state.tab === 'stats') renderStats();
       else if (state.tab === 'cancels') renderCancels();
       else if (state.tab === 'pros') renderPros();
@@ -1066,6 +1103,140 @@
         if (!b.end) return time >= b.start;
         if (b.end === b.start) return time === b.start;
         return time >= b.start && time < b.end;
+      });
+    }
+
+    /* ────────────────────────── 휴장일 설정 (v8) ────────────────────────── */
+    function closureDow_(date) {
+      var p = String(date || '').split('-');
+      if (p.length < 3) return '';
+      var d = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]))).getUTCDay();
+      return '일월화수목금토'.charAt(d);
+    }
+
+    function closureTitle_(c) {
+      if (c.repeat === 'monthly') return '매월 ' + c.dayOfMonth + '일';
+      var d = c.date || '';
+      return d + (closureDow_(d) ? ' (' + closureDow_(d) + ')' : '');
+    }
+
+    function closureRepeatText_(c) {
+      return c.repeat === 'monthly' ? '매달 반복' : '한번만';
+    }
+
+    function closureCard(c) {
+      return '<div class="card">'
+        + '<div class="card-top"><strong>' + esc(closureTitle_(c)) + '</strong>'
+        + '<span class="tag' + (c.repeat === 'monthly' ? '' : ' dark') + '">' + esc(closureRepeatText_(c)) + '</span>'
+        + '</div>'
+        + '<div class="card-line">' + esc(c.reason || '휴장일') + '</div>'
+        + '<div class="card-actions"><button type="button" class="link-danger" data-closuredel="' + esc(c.id) + '">삭제</button></div>'
+        + '</div>';
+    }
+
+    function renderClosures() {
+      var list = (state.data && state.data.closures) || [];
+      var el = $('closureList');
+      if (!el) return;
+      if ($('closureCount')) $('closureCount').textContent = list.length ? list.length + '건' : '없음';
+      if ($('clDate') && !$('clDate').value && state.data && state.data.today) $('clDate').value = state.data.today;
+      el.innerHTML = list.length
+        ? list.map(closureCard).join('')
+        : '<div class="empty"><b>등록된 휴장일이 없습니다</b>위에서 날짜를 골라 한번만 또는 매달 반복 휴장일을 추가할 수 있습니다.</div>';
+      updateClosureNote();
+    }
+
+    function setClosureRepeat(mode) {
+      state.closureRepeat = (mode === 'monthly') ? 'monthly' : 'once';
+      var seg = $('clRepeatSeg');
+      if (seg) {
+        var btns = seg.getElementsByTagName('button');
+        for (var i = 0; i < btns.length; i++) {
+          btns[i].className = 'seg-btn' + (btns[i].getAttribute('data-clrepeat') === state.closureRepeat ? ' is-on' : '');
+        }
+      }
+      updateClosureNote();
+    }
+
+    function updateClosureNote() {
+      var note = $('clRepeatNote');
+      if (!note) return;
+      if (state.closureRepeat === 'monthly') {
+        var d = $('clDate') ? $('clDate').value : '';
+        var day = d ? Number(String(d).split('-')[2]) : 0;
+        note.innerHTML = day
+          ? '선택한 날짜의 <b>매월 ' + day + '일</b>마다 휴장일로 자동 막힙니다. (그 달에 없는 날은 해당 없음)'
+          : '<b>매달 반복</b>을 고르려면 먼저 날짜를 선택해 주세요. 선택한 날짜의 매월 같은 일마다 휴장일로 자동 막힙니다.';
+      } else {
+        note.innerHTML = '선택한 날짜 하루만 휴장일입니다.';
+      }
+    }
+
+    function addClosureFromForm() {
+      var date = $('clDate').value;
+      if (!date) { toast('날짜를 선택해 주세요.'); return; }
+      var payload = { date: date, repeat: state.closureRepeat, reason: $('clReason').value };
+      var btn = $('clAdd');
+      btn.disabled = true;
+      btn.textContent = '추가 중…';
+      callServer('adminAddClosure', [state.pin, payload], function (res) {
+        btn.disabled = false;
+        btn.textContent = '휴장일 추가';
+        if (!res || !res.ok) { toast((res && res.message) || '휴장일을 추가하지 못했습니다.'); return; }
+        toast(res.message || '휴장일을 추가했습니다.');
+        $('clReason').value = '';
+        loadData(state.data ? state.data.week.start : '');
+      }, function (err) {
+        btn.disabled = false;
+        btn.textContent = '휴장일 추가';
+        toast('통신 오류: ' + ((err && err.message) || err));
+      });
+    }
+
+    function deleteClosure(id) {
+      var list = (state.data && state.data.closures) || [];
+      var target = null;
+      for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) { target = list[i]; break; }
+      confirmDialog({
+        title: (target ? closureTitle_(target) + ' 휴장일을 ' : '휴장일을 ') + '삭제할까요?',
+        body: '삭제하면 그 날은 다시 <b>예약 가능</b>해집니다. 이미 잡힌 예약은 그대로 남습니다.',
+        okLabel: '삭제',
+        noLabel: '그만두기',
+        danger: true,
+        onOk: function () {
+          callServer('adminDeleteClosure', [state.pin, id], function (res) {
+            if (!res || !res.ok) { toast((res && res.message) || '삭제하지 못했습니다.'); return; }
+            toast(res.message || '휴장일을 삭제했습니다.');
+            closeSheets();
+            loadData(state.data ? state.data.week.start : '');
+          });
+        }
+      });
+    }
+
+    function openClosureSheet(t) {
+      var meta = currentMeta();
+      var day = currentDay();
+      var p = proOf(state.pro);
+      if (!meta || !day || !day.closure) return;
+      var c = day.closure;
+      var repeatText = c.repeat === 'monthly' ? '매월 ' + c.dayOfMonth + '일마다 반복' : '한 번만 (그 날 하루)';
+      $('slotBody').innerHTML = ''
+        + '<p class="sheet-kicker">휴장일 · ' + esc(p.period) + ' ' + esc(p.name) + ' 프로</p>'
+        + '<h2 class="sheet-title" id="slotTitle">' + esc(meta.dateLabel) + ' (' + esc(meta.dow) + ') ' + esc(t) + '</h2>'
+        + '<div class="box">'
+        + '<h3>' + esc(c.label || '휴장일') + '</h3>'
+        + '<p class="hint" style="margin-bottom:10px">' + esc(repeatText) + ' · 모든 프로의 레슨을 운영하지 않습니다.</p>'
+        + '<button type="button" class="btn-outline" id="clSheetDelete" style="margin-bottom:6px">이 휴장일 삭제</button>'
+        + '<button type="button" class="btn-ghost" id="clSheetGo" style="margin-top:0">휴장일 설정 탭 열기</button>'
+        + '</div>'
+        + '<button type="button" class="btn-ghost" id="adClose">닫기</button>';
+      openSheet('slotSheet');
+      $('adClose').addEventListener('click', closeSheets);
+      $('clSheetGo').addEventListener('click', function () { closeSheets(); setTab('closures'); });
+      $('clSheetDelete').addEventListener('click', function () {
+        closeSheets();
+        deleteClosure(c.id);
       });
     }
 
@@ -1845,15 +2016,18 @@
       state.tab = tab;
       $('tabTimetable').hidden = tab !== 'timetable';
       $('tabBlocks').hidden = tab !== 'blocks';
+      $('tabClosures').hidden = tab !== 'closures';
       $('tabStats').hidden = tab !== 'stats';
       $('tabCancels').hidden = tab !== 'cancels';
       $('tabPros').hidden = tab !== 'pros';
       $('tabBtnTimetable').className = 'tabbar-btn' + (tab === 'timetable' ? ' is-on' : '');
       $('tabBtnBlocks').className = 'tabbar-btn' + (tab === 'blocks' ? ' is-on' : '');
+      $('tabBtnClosures').className = 'tabbar-btn' + (tab === 'closures' ? ' is-on' : '');
       $('tabBtnStats').className = 'tabbar-btn' + (tab === 'stats' ? ' is-on' : '');
       $('tabBtnCancels').className = 'tabbar-btn' + (tab === 'cancels' ? ' is-on' : '');
       $('tabBtnPros').className = 'tabbar-btn' + (tab === 'pros' ? ' is-on' : '');
       if (tab === 'blocks') renderBlocks();
+      if (tab === 'closures') renderClosures();
       if (tab === 'stats') renderStats();
       if (tab === 'cancels') renderCancels();
       if (tab === 'pros') renderPros();
@@ -1872,6 +2046,7 @@
       var meta = currentMeta();
       if (!found || !meta) return;
       if (found.s.s === 'booked') return openBookedSheet(t);
+      if (found.s.s === 'blocked' && found.s.cl) return openClosureSheet(t);
       if (found.s.s === 'blocked' && found.s.reg) return openRegularClosedSheet(t);
       if (found.s.s === 'blocked') return openBlockedSheet(t);
       if (found.s.s === 'past') { toast('지난 시간은 예약할 수 없습니다.'); return; }
@@ -2401,6 +2576,7 @@
       var bookings = (raw && raw.bookings) || [];
       var cancels = (raw && raw.cancels) || [];
       var blocks = (raw && raw.blocks) || [];
+      var closures = (raw && raw.closures) || [];
       for (i = 0; i < bookings.length; i++) {
         r = bookings[i];
         rows.push({ date: r.date || '', t: r.time || '', ord: 0, cells: [
@@ -2421,6 +2597,14 @@
         rows.push({ date: r.date || '', t: r.allDay ? '' : (r.start || ''), ord: 2, cells: [
           '차단', r.date || '', blockTimeLabel_(r), r.proName || (r.pro ? proNameOf_(r.pro) : '전체'), '', '',
           isOpen ? '임시 오픈' : '예약불가', r.reason || '', r.createdAt || ''
+        ] });
+      }
+      for (i = 0; i < closures.length; i++) {
+        r = closures[i];
+        var clTitle = r.repeat === 'monthly' ? '매월 ' + r.day_of_month + '일' : (r.date || '');
+        rows.push({ date: r.date || '', t: '', ord: 3, cells: [
+          '휴장일', r.date || '', clTitle, '전체', '', '',
+          (r.repeat === 'monthly' ? '매달 반복' : '한번만'), r.reason || '휴장일', r.createdAt || ''
         ] });
       }
       rows.sort(function (a, b) {
@@ -2470,7 +2654,8 @@
         }
         downloadCsv_('골프레슨_백업_' + today + '.csv', buildBackupCsv(raw));
         toast('엑셀 백업 파일을 내려받았습니다.\n예약 ' + ((raw.bookings || []).length) + '줄 · 취소 '
-          + ((raw.cancels || []).length) + '건 · 차단 ' + ((raw.blocks || []).length) + '줄');
+          + ((raw.cancels || []).length) + '건 · 차단 ' + ((raw.blocks || []).length) + '줄'
+          + ' · 휴장일 ' + ((raw.closures || []).length) + '건');
       }).catch(function (err) {
         btn.disabled = false;
         btn.textContent = label;
@@ -2545,6 +2730,24 @@
         $('blkEnd').disabled = off;
       });
       $('blkAdd').addEventListener('click', addBlockFromForm);
+
+      if ($('clRepeatSeg')) {
+        $('clRepeatSeg').addEventListener('click', function (e) {
+          var btn = closest(e.target, '[data-clrepeat]');
+          if (btn) setClosureRepeat(btn.getAttribute('data-clrepeat'));
+        });
+      }
+      if ($('clDate')) {
+        $('clDate').addEventListener('input', updateClosureNote);
+        $('clDate').addEventListener('change', updateClosureNote);
+      }
+      if ($('clAdd')) $('clAdd').addEventListener('click', addClosureFromForm);
+      if ($('closureList')) {
+        $('closureList').addEventListener('click', function (e) {
+          var btn = closest(e.target, '[data-closuredel]');
+          if (btn) deleteClosure(btn.getAttribute('data-closuredel'));
+        });
+      }
 
       $('cancelProTabs').addEventListener('click', function (e) {
         var btn = closest(e.target, '[data-cpro]');
@@ -2645,6 +2848,8 @@
         statsDayRow: statsDayRow,
         proCardHtml: proCardHtml,
         blockCard: blockCard,
+        closureCard: closureCard,
+        closureTitle: closureTitle_,
         cancelCard: cancelCard,
         blocksForSlot: blocksForSlot,
         bookingRange: bookingRange,
@@ -2660,6 +2865,12 @@
           goToday: goToday,
           updateTodayBtn: updateTodayBtn,
           renderBlocks: renderBlocks,
+          renderClosures: renderClosures,
+          setClosureRepeat: setClosureRepeat,
+          updateClosureNote: updateClosureNote,
+          addClosureFromForm: addClosureFromForm,
+          deleteClosure: deleteClosure,
+          openClosureSheet: openClosureSheet,
           renderStats: renderStats,
           renderCancels: renderCancels,
           renderCancelProTabs: renderCancelProTabs,

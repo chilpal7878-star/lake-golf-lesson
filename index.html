@@ -110,10 +110,14 @@
     .day-tab.is-on .day-date{color:#fff;}
     .day-tab.is-closed .day-badge{color:#8A958C;}
     .day-tab.is-closed:not(.is-on){background:#F7F8F7;}
+    .day-tab.is-closure .day-badge{color:#C04A2A;}
+    .day-tab.is-closure:not(.is-on){background:#FFF6F4;}
 
     /* ── 정기휴무(일·월) 안내 ── */
     .day-note{margin:0 0 8px;padding:9px 12px;border:1px solid var(--line);border-radius:12px;
       background:#F7F8F7;color:#5C6B60;font-size:11.5px;font-weight:600;line-height:1.5;}
+    .day-note.closure{background:var(--danger-soft);border-color:#F2CDCA;color:#8C2A22;}
+    .day-note.closure b{font-weight:800;color:var(--danger);}
 
     /* ── 1타임 / 2타임 ── */
     .seg{display:flex;gap:6px;background:#E8ECE7;border-radius:13px;padding:4px;margin-bottom:12px;}
@@ -296,7 +300,8 @@
       공휴일은 각 프로의 <b>토요일 시간표</b>로 운영합니다.<br>
       프로마다 정해 둔 <b>휴무 요일</b>은 기본적으로 예약이 막혀 있고, 프로가 임시로 연 시간만 예약할 수 있습니다.<br>
       정시(:00) 시각은 붉은색으로 표시됩니다.<br>
-      회색 <b>예약불가</b> 칸은 프로 사정으로 예약을 받지 않는 시간입니다.
+      회색 <b>예약불가</b> 칸은 프로 사정으로 예약을 받지 않는 시간입니다.<br>
+      <b>휴장일</b>로 지정된 날은 모든 프로의 레슨을 운영하지 않습니다.
     </p>
   </div>
 
@@ -318,7 +323,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261221c"></script>
+  <script src="app-core.js?v=20261222a"></script>
   <script>
   (function () {
     'use strict';
@@ -439,7 +444,7 @@
     function slotAria(s) {
       if (s.s === 'booked') return '예약됨';
       if (s.s === 'past') return '마감';
-      if (s.s === 'blocked') return '예약불가';
+      if (s.s === 'blocked') return s.cl ? '휴장일' : '예약불가';
       return '예약 가능';
     }
 
@@ -486,7 +491,11 @@
       var heads = '';
       var openCnt = 0;
       for (var q = 0; q < day.slots.length; q++) if (day.slots[q].s === 'open') openCnt++;
-      if (day.regularClosed && !openCnt) {
+      if (day.closure) {
+        heads = '<div class="day-note closure"><b>휴장일</b>'
+          + (day.closure.reason ? ' · ' + esc(day.closure.reason) : '')
+          + ' — 이 날은 모든 프로의 레슨을 운영하지 않습니다.</div>';
+      } else if (day.regularClosed && !openCnt) {
         heads = '<div class="day-note">정기휴무일(' + esc(offDaysLabel(day.offDays)) + ')입니다. 프로가 임시로 연 시간만 예약할 수 있습니다.</div>';
       }
       var picked = (selected && selected.times) || [];
@@ -515,7 +524,7 @@
         for (var j = 0; j < day.slots.length; j++) if (day.slots[j].s === 'open') open++;
         var on = p.id === activePro;
         var meta = !day.slots.length ? '휴무'
-          : (open ? '예약 가능 ' + open + '칸' : (day.regularClosed ? '휴무' : '마감'));
+          : (day.closure ? '휴장일' : (open ? '예약 가능 ' + open + '칸' : (day.regularClosed ? '휴무' : '마감')));
         html += '<button type="button" class="pro-tab' + (on ? ' is-on' : '') + '" data-pro="' + esc(p.id) + '"'
           + ' aria-pressed="' + (on ? 'true' : 'false') + '">'
           + (p.period ? '<span class="pro-period">' + esc(p.period) + '</span>' : '')
@@ -542,14 +551,16 @@
         if (i === activeIndex) cls += ' is-on';
         if (d.isPastDay) cls += ' is-past';
         if (d.holiday) cls += ' is-holiday';
+        if (day.closure) cls += ' is-closure';
         if (day.regularClosed && !openCnt) cls += ' is-closed';
         if (d.holiday || num(d.dowNum) === 0) cls += ' is-red';
         else if (num(d.dowNum) === 6) cls += ' is-blue';
         var badge = d.isPastDay ? '지난 날'
-          : (day.regularClosed
-            ? (booked ? booked + '건' : (openCnt ? openCnt + '칸 열림' : '휴무'))
-            : (d.holiday ? d.holiday
-              : (booked ? booked + '건' : (day.slots.length && !openCnt ? '마감' : '여유'))));
+          : (day.closure ? '휴장일'
+            : (day.regularClosed
+              ? (booked ? booked + '건' : (openCnt ? openCnt + '칸 열림' : '휴무'))
+              : (d.holiday ? d.holiday
+                : (booked ? booked + '건' : (day.slots.length && !openCnt ? '마감' : '여유')))));
         html += '<button type="button" class="' + cls + '" data-day="' + i + '">'
           + '<span class="day-dow">' + esc(d.dow) + '</span>'
           + '<span class="day-date">' + esc(d.dateLabel) + '</span>'
