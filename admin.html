@@ -1903,9 +1903,9 @@
         + '<div class="divider">또는</div>'
         + '<div class="box" style="margin-bottom:0">'
         + '<h3>이 시간 막기 (예약불가)</h3>'
-        + '<p class="hint">사유를 적으면 회원 화면에 \'예약불가 · 사유\'로 보입니다.</p>'
-        + '<div class="field"><label for="adReason">사유</label>'
-        + '<input id="adReason" type="text" maxlength="60" placeholder="예: 외부일정" autocomplete="off"></div>'
+        + '<p class="hint">비워두면 회원 화면에 \'예약불가\'로만 보이고, 사유를 적으면 \'예약불가 · 사유\'로 보입니다.</p>'
+        + '<div class="field"><label for="adReason">사유 (선택)</label>'
+        + '<input id="adReason" type="text" maxlength="60" placeholder="예: 외부일정 (비워두면 사유 없이 막힘)" autocomplete="off"></div>'
         + '<button type="button" class="btn-outline" id="adBlock">이 시간 막기</button>'
         + '</div>';
 
@@ -2021,7 +2021,6 @@
     function submitBlockFromSlot() {
       var meta = currentMeta();
       var reason = ($('adReason').value || '').replace(/\s+/g, ' ').trim();
-      if (!reason) { toast('사유를 입력해 주세요. (예: 외부일정)'); return; }
       var btn = $('adBlock');
       btn.disabled = true;
       btn.textContent = '막는 중…';
