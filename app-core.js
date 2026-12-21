@@ -571,6 +571,7 @@
       ok: true,
       today: today,
       now: nowKey,
+      rev: (raw.rev !== undefined && raw.rev !== null) ? raw.rev : 0,
       week: {
         start: start,
         end: days[days.length - 1].date,
@@ -672,6 +673,8 @@
   }
 
   var Backend = {
+    /* 변경 번호(public.sync_state.rev) — 바뀌면 예약·취소·차단·프로가 바뀐 것 */
+    getLessonRev: function () { return rpc('lesson_rev', {}); },
     getSchedule: function (weekStart) {
       return rpc('member_week', { p_week_start: weekStart || '' }).then(function (raw) {
         if (!raw || !raw.ok) return raw;
@@ -724,12 +727,272 @@
     adminDeletePro: function (pin, id) { return rpc('admin_delete_pro', { p_pin: pin, p_id: id }); }
   };
 
+  /* ────────────────────────── 실시간 자동 새로고침 (Live) ──────────────────────────
+   *  DB의 public.sync_state.rev 가 바뀌면(예약·취소·예약불가·프로·공휴일 변경) 알립니다.
+   *   1) Supabase Realtime 공개 채널(lesson-sync) 브로드캐스트 → 거의 즉시
+   *   2) 연결이 안 되면 lesson_rev() 를 3초마다 조용히 확인 (화면이 보일 때만)
+   *  탭이 숨겨져 있으면 확인을 멈추고, 다시 보이면(visibilitychange·focus) 즉시 확인합니다.
+   *
+   *  사용:
+   *    LessonCore.Live.start({ onRev: function (rev) { ...조용히 다시 불러오기...; return res.rev; } });
+   *    LessonCore.Live.setRev(res.rev);   // 화면에 그린 데이터의 rev (다음 응답에 함께 옴)
+   *  onRev 는 다시 불러오기에 성공하면 그 데이터의 rev 를, 실패하면 false 를 돌려줍니다.
+   *  실패하면 lastRev 를 그대로 두어 다음 확인(3초 뒤·포커스)에서 다시 시도합니다.
+   */
+  var SYNC_TOPIC = 'realtime:lesson-sync';
+  var SYNC_EVENT = 'lesson_changed';
+  var POLL_MS_CONNECTED = 15000;
+  var POLL_MS_DISCONNECTED = 3000;
+
+  var Live = (function () {
+    var started = false;
+    var onRevFn = null;
+    var lastRev = null;       // 화면에 그려진 데이터의 rev
+    var wantRev = null;       // 서버에서 본 최신 rev
+    var refreshTimer = null, refreshInFlight = false, refreshQueued = false;
+
+    var checking = false, checkQueued = false;
+    var pollTimer = null;
+
+    var ws = null, wsReady = false, wsRefN = 0, joinRef = '', hbTimer = null;
+    var reconnectTimer = null, reconnectDelay = 2000;
+
+    function isVisible() {
+      return typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    }
+
+    /* ── 데이터 다시 불러오기 (중복 방지) ── */
+    function scheduleRefresh() {
+      if (refreshTimer || refreshInFlight) { refreshQueued = true; return; }
+      if (!isVisible()) { refreshQueued = true; return; }
+      refreshTimer = setTimeout(function () {
+        refreshTimer = null;
+        flushRefresh();
+      }, 150);
+    }
+
+    function flushRefresh() {
+      if (refreshInFlight) { refreshQueued = true; return; }
+      if (!isVisible()) { refreshQueued = true; return; }
+      if (!onRevFn) return;
+      if (lastRev !== null && wantRev !== null && String(wantRev) === String(lastRev)) return;
+      refreshInFlight = true;
+      var p;
+      try { p = onRevFn(wantRev); } catch (e) { p = false; }
+      Promise.resolve(p).then(function (rev) {
+        refreshInFlight = false;
+        if (rev === false || rev === null || rev === undefined) return;  // 실패 → 다음 확인에서 재시도
+        lastRev = rev;
+        if (refreshQueued || (wantRev !== null && String(wantRev) !== String(lastRev))) {
+          refreshQueued = false;
+          scheduleRefresh();
+        }
+      }, function () {
+        refreshInFlight = false;
+      });
+    }
+
+    function consider(rev) {
+      if (rev === null || rev === undefined) return;
+      wantRev = rev;
+      if (lastRev === null) return;            // 아직 첫 데이터를 그리기 전
+      if (String(wantRev) === String(lastRev)) return;
+      scheduleRefresh();
+    }
+
+    /* ── rev 확인 (폴링 · 포커스) ── */
+    function check() {
+      if (!started) return;
+      if (!isVisible()) return;
+      if (checking) { checkQueued = true; return; }
+      checking = true;
+      Backend.getLessonRev().then(function (res) {
+        checking = false;
+        var rev = (res && typeof res === 'object') ? res.rev : res;
+        consider(rev);
+        if (checkQueued) { checkQueued = false; check(); }
+      }, function () {
+        checking = false;
+      });
+    }
+
+    function pollLoop() {
+      pollTimer = setTimeout(function () {
+        pollTimer = null;
+        if (!started) return;
+        check();
+        pollLoop();
+      }, wsReady ? POLL_MS_CONNECTED : POLL_MS_DISCONNECTED);
+    }
+
+    function reschedulePoll() {
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      if (started) pollLoop();
+    }
+
+    /* ── Realtime (공개 채널 브로드캐스트 — anon 키로 접속, 개인정보 없음) ── */
+    function wsEndpoint() {
+      var base = SUPABASE_URL.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
+      return base + '/realtime/v1/websocket?apikey=' + encodeURIComponent(SUPABASE_ANON_KEY) + '&vsn=1.0.0';
+    }
+
+    function wsSend(obj) {
+      try { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); } catch (e) {}
+    }
+
+    function stopHeartbeat() {
+      if (hbTimer) { clearInterval(hbTimer); hbTimer = null; }
+    }
+
+    function startHeartbeat() {
+      stopHeartbeat();
+      hbTimer = setInterval(function () {
+        wsRefN += 1;
+        wsSend({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: 'hb' + wsRefN });
+      }, 25000);
+    }
+
+    function scheduleReconnect() {
+      if (!started || reconnectTimer) return;
+      reconnectTimer = setTimeout(function () {
+        reconnectTimer = null;
+        connect();
+      }, reconnectDelay);
+      reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+    }
+
+    function handleWsMessage(ev) {
+      var msg = null;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (!msg) return;
+      if (msg.event === 'phx_reply' && msg.ref === joinRef) {
+        if (msg.payload && msg.payload.status === 'ok') {
+          wsReady = true;
+          reconnectDelay = 2000;
+          startHeartbeat();
+          reschedulePoll();
+        } else {
+          try { ws.close(); } catch (e) {}
+        }
+        return;
+      }
+      if (msg.event === 'phx_error' || msg.event === 'phx_close') {
+        if (ws && ev.target === ws) dropWs();
+        return;
+      }
+      if (msg.topic === SYNC_TOPIC && msg.event === 'broadcast') {
+        if (msg.payload && msg.payload.event && msg.payload.event !== SYNC_EVENT) return;
+        var body = msg.payload && msg.payload.payload;
+        if (body && body.rev !== undefined && body.rev !== null) consider(body.rev);
+        else check();
+      }
+    }
+
+    function dropWs() {
+      stopHeartbeat();
+      wsReady = false;
+      if (ws) {
+        try { ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null; ws.close(); } catch (e) {}
+        ws = null;
+      }
+      reschedulePoll();
+      scheduleReconnect();
+    }
+
+    function connect() {
+      if (!started) return;
+      var WS = global.WebSocket;
+      if (!WS) return;
+      if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+      try { ws = new WS(wsEndpoint()); } catch (e) { ws = null; scheduleReconnect(); return; }
+      ws.onopen = function () {
+        wsRefN += 1;
+        joinRef = 'join' + wsRefN;
+        wsSend({
+          topic: SYNC_TOPIC, event: 'phx_join',
+          payload: { config: { broadcast: { ack: false, self: false }, presence: { key: '' }, private: false } },
+          ref: joinRef
+        });
+      };
+      ws.onmessage = handleWsMessage;
+      ws.onerror = function () { if (ws) dropWs(); };
+      ws.onclose = function () { if (ws) dropWs(); };
+    }
+
+    /* ── 탭이 다시 보이거나 창에 포커스가 오면 바로 확인 ── */
+    function onWake() {
+      if (!started) return;
+      if (!isVisible()) return;
+      check();
+      if (refreshQueued && wantRev !== null && (lastRev === null || String(wantRev) !== String(lastRev))) {
+        refreshQueued = false;
+        scheduleRefresh();
+      }
+    }
+
+    var eventsBound = false;
+    function bindEvents() {
+      if (eventsBound || typeof document === 'undefined') return;
+      eventsBound = true;
+      document.addEventListener('visibilitychange', onWake);
+      if (global.addEventListener) {
+        global.addEventListener('focus', onWake);
+        global.addEventListener('online', onWake);
+        global.addEventListener('pageshow', onWake);
+      }
+    }
+
+    function start(opts) {
+      onRevFn = (opts && opts.onRev) || null;
+      if (started) return;
+      started = true;
+      bindEvents();
+      connect();
+      reschedulePoll();
+    }
+
+    function stop() {
+      started = false;
+      lastRev = null;
+      wantRev = null;
+      refreshQueued = false;
+      checkQueued = false;
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      stopHeartbeat();
+      wsReady = false;
+      if (ws) {
+        try { ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null; ws.close(); } catch (e) {}
+        ws = null;
+      }
+    }
+
+    function setRev(rev) {
+      if (rev === null || rev === undefined) return;
+      lastRev = rev;
+      if (wantRev !== null && String(wantRev) !== String(lastRev) && isVisible()) scheduleRefresh();
+    }
+
+    return {
+      start: start,
+      stop: stop,
+      setRev: setRev,
+      check: check,
+      state: function () {
+        return { started: started, lastRev: lastRev, wantRev: wantRev, wsReady: wsReady,
+                 refreshInFlight: refreshInFlight, refreshQueued: refreshQueued, checking: checking };
+      }
+    };
+  })();
+
   global.LessonCore = {
     SETTINGS: SETTINGS,
     Backend: Backend,
     rpc: rpc,
     buildSchedule: buildSchedule,
     buildAdminData: buildAdminData,
-    normalizeBlocks: normalizeBlocks
+    normalizeBlocks: normalizeBlocks,
+    Live: Live
   };
 })(typeof window !== 'undefined' ? window : this);

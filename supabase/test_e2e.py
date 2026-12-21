@@ -568,6 +568,37 @@ check('cleanup: no test bookings left', all(b.get('name') not in ('김철수', '
 check('cleanup: blocks back to baseline', len(d.get('blocks', [])) == BASE_BLOCKS, str(d.get('blocks'))[:200])
 check('cleanup: pros back to baseline', [p['id'] for p in d.get('pros', [])] == BASE_PRO_IDS, str([p['id'] for p in d.get('pros', [])]))
 
+print('== 20. auto-refresh rev (sync_state + triggers + member_week/admin_get_data rev) ==')
+st, rv0 = rpc('lesson_rev', {})
+check('lesson_rev ok', st == 200 and isinstance(rv0, dict) and rv0.get('ok') is True and isinstance(rv0.get('rev'), int), str(rv0)[:200])
+st, mw = rpc('member_week', {'p_week_start': ''})
+st, ad = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
+check('member_week includes rev == lesson_rev', mw.get('rev') == rv0.get('rev'), (mw.get('rev'), rv0))
+check('admin_get_data includes rev == lesson_rev', ad.get('rev') == rv0.get('rev'), (ad.get('rev'), rv0))
+st, rblk = rpc('admin_add_block', {'p_pin': '1004', 'p_payload': {'date': RD, 'pro': 'choi', 'allDay': False, 'start': '13:00', 'end': '13:20', 'reason': '테스트차단'}})
+bid = ((rblk or {}).get('block') or {}).get('id') if isinstance(rblk, dict) else None
+st, rv1 = rpc('lesson_rev', {})
+check('rev bumps on admin_add_block', bool(rblk.get('ok')) and bid is not None and rv1.get('rev', 0) > rv0.get('rev', 0), (rv0, rv1, str(rblk)[:160]))
+if bid is not None:
+    rpc('admin_remove_block', {'p_pin': '1004', 'p_payload': {'row': bid, 'date': RD}})
+st, rv2 = rpc('lesson_rev', {})
+check('rev bumps on admin_remove_block', rv2.get('rev', 0) > rv1.get('rev', 0), (rv1, rv2))
+rff = book('choi', RD, '13:00', 1, '테스트회원', '1234')
+st, rv3 = rpc('lesson_rev', {})
+check('rev bumps on book_lesson', bool(rff.get('ok')) and rv3.get('rev', 0) > rv2.get('rev', 0), (rv2, rv3, str(rff)[:160]))
+if rff.get('ok'):
+    rpc('admin_cancel_lesson', {'p_pin': '1004', 'p_payload': {'pro': 'choi', 'date': RD, 'time': '13:00'}})
+st, rv4 = rpc('lesson_rev', {})
+check('rev bumps on admin_cancel_lesson', rv4.get('rev', 0) > rv3.get('rev', 0), (rv3, rv4))
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
+for c in d.get('cancels', []):
+    if int(c.get('row', 0)) > BASE_MAX_CANCEL_ID:
+        rpc('admin_delete_cancellation', {'p_pin': '1004', 'p_id': c['row']})
+st, d = rpc('admin_get_data', {'p_pin': '1004', 'p_week_start': ''})
+check('20 cleanup: cancels back to baseline', d.get('cancelsTotal') == BASE_CANCELS, d.get('cancelsTotal'))
+check('20 cleanup: blocks back to baseline', len(d.get('blocks', [])) == BASE_BLOCKS, len(d.get('blocks', [])))
+check('20 cleanup: no test bookings left', all(b.get('name') not in ('김철수', '테스트회원', '정하늘', '박영희') for b in d.get('bookings', [])), str(d.get('bookings'))[:200])
+
 print()
 print(f'RESULT: {PASS} passed, {FAIL} failed, {SKIP} skipped')
 sys.exit(1 if FAIL else 0)

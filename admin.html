@@ -515,7 +515,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261221b"></script>
+  <script src="app-core.js?v=20261221c"></script>
   <script>
   (function () {
     'use strict';
@@ -532,6 +532,9 @@
       proEditId: '',              // 프로 관리: 수정 중인 프로 id (빈 값 = 새 프로)
       rs: null                    // 예약된 칸 → 시간 변경 패널 상태
     };
+
+    /* 자동 새로고침(실시간) — 조용히 다시 불러오기 상태 */
+    var syncBusy = false, syncQueued = false;
 
     /* ────────────────────────── 작은 도우미 ────────────────────────── */
     function $(id) { return document.getElementById(id); }
@@ -636,10 +639,12 @@
       $('lock').hidden = true;
       $('app').hidden = false;
       afterLoad(data);
+      if (LessonCore.Live) LessonCore.Live.start({ onRev: silentRefresh });
     }
 
     function lockApp(msg) {
       try { sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
+      if (typeof LessonCore !== 'undefined' && LessonCore && LessonCore.Live) LessonCore.Live.stop();
       state.pin = '';
       state.data = null;
       state.slot = null;
@@ -683,6 +688,7 @@
       state.error = '';
       var keepDate = (state.data && state.data.days[state.dayIndex]) ? state.data.days[state.dayIndex].date : '';
       state.data = res;
+      if (window.LessonCore && LessonCore.Live) LessonCore.Live.setRev(res.rev);
       state.sheetUrl = res.sheetUrl || state.sheetUrl;
       updateSheetLink();
       if (state.statsPro !== 'all' && !hasPro_(res, state.statsPro)) state.statsPro = 'all';
@@ -917,7 +923,7 @@
       el.innerHTML = buildGridHTML(currentDay(), currentMeta());
     }
 
-    function renderAll() {
+    function renderTimetablePart() {
       if (!state.data) return;
       var names = [];
       for (var pi = 0; pi < (state.data.pros || []).length; pi++) names.push(state.data.pros[pi].name);
@@ -932,10 +938,74 @@
       $('nextWeek').disabled = !state.data.week.next;
       updateTodayBtn();
       renderGrid();
+    }
+
+    function renderAll() {
+      if (!state.data) return;
+      renderTimetablePart();
       renderBlocks();
       renderStats();
       renderCancels();
       renderPros();
+    }
+
+    /* 조용한 자동 새로고침: 시간표와 지금 보고 있는 탭만 다시 그립니다.
+       열린 시트(slotSheet·proSheet)와 입력 중인 글자는 건드리지 않습니다. */
+    function adminDataSig(d) {
+      return JSON.stringify(d, function (k, v) {
+        return (k === 'now' || k === 'rev') ? undefined : v;
+      });
+    }
+
+    function renderLive() {
+      if (!state.data) return;
+      renderTimetablePart();
+      if (state.tab === 'blocks') renderBlocks();
+      else if (state.tab === 'stats') renderStats();
+      else if (state.tab === 'cancels') renderCancels();
+      else if (state.tab === 'pros') renderPros();
+    }
+
+    function applyFresh(res) {
+      if (!res || !res.ok) return false;
+      if (!res.pros || !res.pros.length) return false;
+      state.sheetUrl = res.sheetUrl || state.sheetUrl;
+      updateSheetLink();
+      if (state.statsPro !== 'all' && !hasPro_(res, state.statsPro)) state.statsPro = 'all';
+      if (state.cancelPro !== 'all' && !hasPro_(res, state.cancelPro)) state.cancelPro = 'all';
+      if (state.data && adminDataSig(res) === adminDataSig(state.data)) {
+        state.data = res;          // rev·now 등 메타만 갱신 (화면에 보이는 내용은 같음)
+        return true;
+      }
+      var keepPro = state.pro;
+      var keepDate = (state.data && state.data.days[state.dayIndex]) ? state.data.days[state.dayIndex].date : '';
+      state.data = res;
+      if (!keepPro || !res.grid[keepPro]) state.pro = res.pros[0].id;
+      var idx = -1;
+      if (keepDate) for (var k = 0; k < res.days.length; k++) if (res.days[k].date === keepDate) idx = k;
+      if (idx < 0) idx = pickInitialDay(res);
+      state.dayIndex = idx;
+      state.error = '';
+      renderLive();
+      return true;
+    }
+
+    /* 조용한 새로고침 (LessonCore.Live 가 변경을 알릴 때 부릅니다). 성공하면 데이터의 rev 를 돌려줍니다. */
+    function silentRefresh() {
+      if (!HAS_SERVER || !state.data || !state.pin || state.loading) return Promise.resolve(false);
+      if (syncBusy) { syncQueued = true; return Promise.resolve(false); }
+      syncBusy = true;
+      var week = state.data.week ? state.data.week.start : '';
+      return LessonCore.Backend.adminGetData(state.pin, week).then(function (res) {
+        syncBusy = false;
+        if (res && res.code === 'UNAUTHORIZED') { lockApp('다시 로그인해 주세요.'); return false; }
+        if (!applyFresh(res)) return false;
+        if (syncQueued) { syncQueued = false; silentRefresh(); }
+        return res.rev !== undefined ? res.rev : 0;
+      }, function () {
+        syncBusy = false;
+        return false;
+      });
     }
 
     /* ────────────────────────── 예약불가 목록 ────────────────────────── */
@@ -2633,7 +2703,10 @@
           addBlockFromForm: addBlockFromForm,
           exportBackup: exportBackup,
           closeSheets: closeSheets,
-          confirmDialog: confirmDialog
+          confirmDialog: confirmDialog,
+          applyFresh: applyFresh,
+          silentRefresh: silentRefresh,
+          renderLive: renderLive
         }
       };
     }

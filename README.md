@@ -19,7 +19,7 @@
 | `index.html` | 회원용 예약 화면 (모바일 최적화) |
 | `admin.html` | 관리자 화면 — 같은 주소에 `?mode=admin`, PIN `1004` · `프로 관리` 탭(추가·수정·숨김·삭제 PIN 확인) · 상단 `📥 엑셀 백업`(전체 예약·취소·차단 CSV 내려받기) |
 | `app-core.js` | 공용 코어 — 시간표·예약 규칙 계산(기존 `Code.gs` 이식) + Supabase RPC 연결 |
-| `supabase/schema.sql` | 테이블 6개 · RPC 16개 · 권한 설정 (SQL Editor에 한 번에 붙여넣기) |
+| `supabase/schema.sql` | 테이블 7개 · RPC 17개 · 권한 설정 (SQL Editor에 한 번에 붙여넣기) |
 
 ## 구조
 
@@ -30,8 +30,9 @@
   - `holidays` — 음력·대체·임시 공휴일 (양력 8개는 함수에 내장)
   - `admin_config` — 관리자 PIN·연동 키 (비공개, `admin_check_pin`·`lesson_sync_feed`로만 확인)
   - `pros` — 프로 목록과 기본 시간표(`weekday_blocks`·`saturday_blocks` jsonb, `off_days` 휴무 요일 jsonb, `active`·`sort_order`). 회원·관리자 화면의 프로 탭·시간표·통계·차단이 모두 여기서 동적으로 읽습니다.
-- **RPC** (security definer, anon 실행 허용은 아래 16개만)
-  - 회원: `member_week`, `book_lesson`, `cancel_lesson`, `get_my_bookings` (`reschedule_lesson`은 비활성화 — 호출하면 `DISABLED`만 반환)
+  - `sync_state` — 자동 새로고침용 변경 번호(`rev`). `bookings`·`cancellations`·`blocked_slots`·`pros`·`holidays` 가 바뀔 때마다 트리거(`bump_sync_rev`)가 `rev` 를 1 올리고, Realtime 공개 채널 `lesson-sync` 로 `{rev}` 브로드캐스트를 보냅니다(실패해도 저장은 그대로).
+- **RPC** (security definer, anon 실행 허용은 아래 17개만)
+  - 회원: `member_week`, `book_lesson`, `cancel_lesson`, `get_my_bookings` (`reschedule_lesson`은 비활성화 — 호출하면 `DISABLED`만 반환), `lesson_rev` (변경 번호)
   - 관리자(PIN 확인): `admin_get_data`, `admin_export_all`, `admin_book_lesson`, `admin_cancel_lesson`, `admin_reschedule_lesson`, `admin_add_block`, `admin_remove_block`, `admin_delete_cancellation`, `admin_save_pro`, `admin_delete_pro`
   - 회원관리 연동(연동 키 확인): `lesson_sync_feed` — 예약(1~2타임)·당일취소 목록을 돌려줍니다. `admin_config.sync_key` 값은 공개 저장소에 적지 않고 DB에만 넣습니다.
 - **시간 변경** (2026-12-21): **회원 셀프 시간 변경은 비활성화**했습니다 — 회원 `내 예약`은 조회·취소만 되고 `시간 변경` 버튼·패널은 없습니다. 모달 위쪽 안내 박스와 각 예약 카드의 `예약 취소` 버튼 왼쪽에 `당일 시간 변경은 매장으로 전화해 주세요.`가 붉은 글씨(`#DC2626`)로 보입니다. 남아 있는 호출도 `reschedule_lesson`이 `{ok:false, code:'DISABLED', message:'시간 변경은 담당 프로에게 직접 문의해 주세요.'}`를 반환합니다.
@@ -42,6 +43,18 @@
 - **엑셀 백업**: 관리자 화면 상단 `📥 엑셀 백업` → `골프레슨_백업_YYYY-MM-DD.csv` (UTF-8 BOM, 엑셀에서 한글 안 깨짐). `admin_export_all`이 `bookings`·`cancellations`·`blocked_slots` **전체**를 돌려줍니다.
 - **접속 정보**: `app-core.js` 맨 위 `SUPABASE_URL` · `SUPABASE_ANON_KEY` (공개용 anon 키 — 비밀 아님)
   - `service_role` 키는 어디에도 넣지 않습니다.
+
+## 자동 새로고침 (실시간, 2026-12-21)
+
+회원 화면(`index.html`)과 관리자 화면(`admin.html`)을 열어 둔 채로, 다른 기기·관리자 화면에서 **예약·취소·시간 변경·예약불가/임시 오픈·프로 변경**을 하면 열려 있는 화면이 **저절로 조용히 갱신**됩니다.
+
+- **방식**: `app-core.js`의 `LessonCore.Live`
+  1. Supabase Realtime 공개 채널 `lesson-sync` 브로드캐스트(개인정보 없음, `{rev}` 만) → 보통 0.5초 안에 반영
+  2. 브로드캐스트 연결이 안 되면 `lesson_rev()` 를 3초마다 확인(화면이 보일 때만), 연결되면 15초 간격으로만 확인
+  3. 탭이 숨겨지면 확인을 멈추고, 다시 보이거나 창에 포커스가 오면 즉시 확인
+- **화면을 방해하지 않음**: 전체 새로고침·로딩 스피너 없음. 배경 시간표 데이터만 바꾸고 다시 그림. 열려 있는 예약/내 예약/관리자 시트와 입력 중인 글자·포커스는 그대로 유지. `내 예약` 결과와 관리자 목록은 안에 보이는 내용만 조용히 바뀜.
+- `member_week`·`admin_get_data` 응답에 들어 있는 `rev`(데이터와 같은 스냅샷)를 화면이 들고 있다가 `lesson_rev()`·브로드캐스트의 `rev` 와 다를 때만 다시 불러옵니다.
+- 변경 트리거: `public.bookings`, `public.cancellations`, `public.blocked_slots`, `public.pros`, `public.holidays` 의 INSERT/UPDATE/DELETE (문장 단위).
 
 ## 규칙 (기존과 동일)
 

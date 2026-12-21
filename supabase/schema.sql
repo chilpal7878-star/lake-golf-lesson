@@ -18,6 +18,10 @@
 --  · v6(2026-12-21): 회원 셀프 시간 변경 비활성화 — reschedule_lesson 은 DISABLED 만 반환.
 --    관리자 수동 시간 변경 admin_reschedule_lesson(p_pin, p_pro, p_date, p_time, p_new_time) 추가
 --    (같은 날·같은 프로 안에서 1~2칸 묶음을 통째로 이동, 취소기록 없음 → 당일취소 차감 없음).
+--  · v7(2026-12-21): 자동 새로고침 — public.sync_state(rev) + 변경 트리거 + lesson_rev().
+--    bookings·cancellations·blocked_slots·pros·holidays 가 바뀌면 rev 가 1 올라가고,
+--    realtime 공개 채널 lesson-sync 로 {rev} 브로드캐스트를 보냅니다(실패해도 저장은 그대로).
+--    member_week·admin_get_data 응답에도 현재 rev 를 함께 넣습니다(데이터와 같은 스냅샷).
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -101,6 +105,67 @@ alter table public.pros          enable row level security;
 
 -- 프로 관리(public.pros)로 프로를 자유롭게 추가·수정할 수 있게 프로 ID 고정 체크를 풉니다.
 alter table public.bookings drop constraint if exists bookings_pro_id_check;
+
+-- ── 자동 새로고침(v7): 변경 번호(sync_state.rev) ─────────────────────────────
+--  예약·취소·예약불가·프로·공휴일이 바뀔 때마다 rev 가 1씩 올라갑니다.
+--  화면은 lesson_rev() 로 rev 를 가끔(3초) 확인하거나 realtime 브로드캐스트를 받아
+--  rev 가 달라졌을 때만 시간표를 조용히 다시 불러옵니다.
+create table if not exists public.sync_state (
+  id int primary key default 1 check (id = 1),
+  rev bigint not null default 0,
+  changed_at timestamptz not null default now()
+);
+insert into public.sync_state(id, rev) values (1, 0) on conflict (id) do nothing;
+alter table public.sync_state enable row level security;
+-- (정책 없음 → anon 직접 접근 불가. lesson_rev() RPC 로만 읽습니다)
+
+create or replace function public.bump_sync_rev()
+returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_rev bigint;
+begin
+  update public.sync_state set rev = rev + 1, changed_at = now() where id = 1 returning rev into v_rev;
+  if v_rev is null then
+    insert into public.sync_state(id, rev, changed_at) values (1, 1, now())
+    on conflict (id) do update set rev = public.sync_state.rev + 1, changed_at = now()
+    returning rev into v_rev;
+  end if;
+  -- realtime 공개 채널(lesson-sync)로 {rev} 브로드캐스트 — 실패해도 원래 저장은 막지 않습니다.
+  begin
+    perform realtime.send(jsonb_build_object('rev', v_rev), 'lesson_changed', 'lesson-sync', false);
+  exception when others then
+    null;
+  end;
+  return null;
+end $$;
+
+drop trigger if exists trg_sync_bookings on public.bookings;
+create trigger trg_sync_bookings after insert or update or delete on public.bookings
+  for each statement execute function public.bump_sync_rev();
+
+drop trigger if exists trg_sync_cancellations on public.cancellations;
+create trigger trg_sync_cancellations after insert or update or delete on public.cancellations
+  for each statement execute function public.bump_sync_rev();
+
+drop trigger if exists trg_sync_blocked_slots on public.blocked_slots;
+create trigger trg_sync_blocked_slots after insert or update or delete on public.blocked_slots
+  for each statement execute function public.bump_sync_rev();
+
+drop trigger if exists trg_sync_pros on public.pros;
+create trigger trg_sync_pros after insert or update or delete on public.pros
+  for each statement execute function public.bump_sync_rev();
+
+drop trigger if exists trg_sync_holidays on public.holidays;
+create trigger trg_sync_holidays after insert or update or delete on public.holidays
+  for each statement execute function public.bump_sync_rev();
+
+create or replace function public.lesson_rev()
+returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object('ok', true,
+    'rev', coalesce((select rev from public.sync_state where id = 1), 0));
+$$;
 
 -- ── 기본 데이터 ─────────────────────────────────────────────────────────────
 insert into public.admin_config(key, value) values ('admin_pin', '1004')
@@ -506,6 +571,7 @@ begin
     'ok', true,
     'today', public.kr_today_key(),
     'now', public.kr_now_key(),
+    'rev', coalesce((select rev from public.sync_state where id = 1), 0),
     'weekStart', to_char(v_ws, 'YYYY-MM-DD'),
     'bookings', v_bookings,
     'blocks', v_blocks,
@@ -1006,6 +1072,7 @@ begin
     'ok', true, 'admin', true,
     'today', public.kr_today_key(),
     'now', public.kr_now_key(),
+    'rev', coalesce((select rev from public.sync_state where id = 1), 0),
     'weekStart', to_char(v_ws, 'YYYY-MM-DD'),
     'bookings', v_bookings,
     'blocks', v_blocks,
@@ -1839,6 +1906,7 @@ revoke all on function public.admin_save_pro(text, text, text, text, boolean, in
 revoke all on function public.admin_delete_pro(text, text) from public;
 revoke all on function public.admin_reschedule_lesson(text, text, date, text, text) from public;
 revoke all on function public.lesson_sync_feed(text, date) from public;
+revoke all on function public.lesson_rev() from public;
 
 grant execute on function public.member_week(text) to anon, authenticated;
 grant execute on function public.book_lesson(jsonb) to anon, authenticated;
@@ -1856,3 +1924,4 @@ grant execute on function public.admin_save_pro(text, text, text, text, boolean,
 grant execute on function public.admin_delete_pro(text, text) to anon, authenticated;
 grant execute on function public.admin_reschedule_lesson(text, text, date, text, text) to anon, authenticated;
 grant execute on function public.lesson_sync_feed(text, date) to anon, authenticated;
+grant execute on function public.lesson_rev() to anon, authenticated;

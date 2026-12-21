@@ -318,7 +318,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261221b"></script>
+  <script src="app-core.js?v=20261221c"></script>
   <script>
   (function () {
     'use strict';
@@ -332,6 +332,9 @@
       selected: null, loading: false, error: '',
       my: null, myLoading: false, myQuery: null
     };
+
+    /* 자동 새로고침(실시간) — 조용히 다시 불러오기 상태 */
+    var syncBusy = false, syncQueued = false, mySyncBusy = false;
 
     /* ────────────────────────── 작은 도우미 ────────────────────────── */
     function $(id) { return document.getElementById(id); }
@@ -635,6 +638,7 @@
       }
       var keepDate = (state.data && state.data.days[state.dayIndex]) ? state.data.days[state.dayIndex].date : '';
       state.data = res;
+      if (window.LessonCore && LessonCore.Live) LessonCore.Live.setRev(res.rev);
       if (!res.pros || !res.pros.length) {
         pendingToday = false;
         state.error = '등록된 프로가 없습니다. 관리자 화면 [프로 관리]에서 프로를 추가해 주세요.';
@@ -663,6 +667,77 @@
       if (!data || !data.days) return -1;
       for (var i = 0; i < data.days.length; i++) if (data.days[i].isToday) return i;
       return -1;
+    }
+
+    /* ────────────────────────── 자동 새로고침 (조용히 갱신) ──────────────────────────
+     *  예약·취소·차단·프로가 바뀌면(다른 기기·관리자 포함) 시간표를 조용히 다시 불러와
+     *  배경 시간표만 다시 그립니다. 로딩 스피너·화면 깜빡임 없음.
+     *  열려 있는 예약/내 예약 시트와 입력 중인 글자는 건드리지 않습니다. */
+    function dataSig(d) {
+      return JSON.stringify(d, function (k, v) {
+        return (k === 'now' || k === 'rev') ? undefined : v;
+      });
+    }
+
+    function applyFresh(res) {
+      if (!res || !res.ok) return false;
+      if (!res.pros || !res.pros.length) return false;
+      if (state.data && dataSig(res) === dataSig(state.data)) {
+        state.data = res;          // rev·now 등 메타만 갱신 (화면에 보이는 내용은 같음)
+        return true;
+      }
+      var keepPro = state.pro;
+      var keepDate = (state.data && state.data.days[state.dayIndex]) ? state.data.days[state.dayIndex].date : '';
+      var keepSelected = state.selected;   // 예약 시트가 열려 있어도 선택은 유지
+      state.data = res;
+      if (!keepPro || !res.grid[keepPro]) state.pro = res.pros[0].id;
+      var idx = -1;
+      if (keepDate) for (var k = 0; k < res.days.length; k++) if (res.days[k].date === keepDate) idx = k;
+      if (idx < 0) idx = pickInitialDay(res);
+      state.dayIndex = idx;
+      state.selected = keepSelected;
+      renderAll();
+      return true;
+    }
+
+    /* 내 예약 시트가 열려 있고 이미 조회한 결과가 있으면 결과만 조용히 새로고침
+       (이름·뒷자리 입력칸은 건드리지 않음) */
+    function refreshMySheetSilently() {
+      var sheet = $('mySheet');
+      if (!sheet || !sheet.classList.contains('is-on')) return;
+      if (mySyncBusy || state.myLoading || !state.my || !state.myQuery) return;
+      var q = state.myQuery;
+      if (!q.name || String(q.last4 || '').length !== 4) return;
+      mySyncBusy = true;
+      LessonCore.Backend.getMyBookings({ name: q.name, last4: q.last4 }).then(function (res) {
+        mySyncBusy = false;
+        if (!sheet.classList.contains('is-on') || state.myLoading) return;
+        if (state.myQuery !== q && (!state.myQuery || state.myQuery.name !== q.name || state.myQuery.last4 !== q.last4)) return;
+        var before = JSON.stringify(state.my);
+        state.my = res || { ok: false, message: '조회에 실패했습니다.' };
+        if (JSON.stringify(state.my) !== before) {
+          var el = $('myResult');
+          if (el) el.innerHTML = renderMyResult();
+        }
+      }, function () { mySyncBusy = false; });
+    }
+
+    /* 조용한 새로고침 (LessonCore.Live 가 변경을 알릴 때 부릅니다). 성공하면 데이터의 rev 를 돌려줍니다. */
+    function silentRefresh() {
+      if (!HAS_SERVER || !state.data || state.loading) return Promise.resolve(false);
+      if (syncBusy) { syncQueued = true; return Promise.resolve(false); }
+      syncBusy = true;
+      var week = state.data.week ? state.data.week.start : '';
+      return LessonCore.Backend.getSchedule(week).then(function (res) {
+        syncBusy = false;
+        if (!applyFresh(res)) return false;
+        refreshMySheetSilently();
+        if (syncQueued) { syncQueued = false; silentRefresh(); }
+        return res.rev !== undefined ? res.rev : 0;
+      }, function () {
+        syncBusy = false;
+        return false;
+      });
     }
 
     /* 이번 주(오늘 포함)이면서 오늘 날짜 탭이 선택됐을 때만 '오늘' 버튼을 현재 표시로 */
@@ -1091,6 +1166,7 @@
       if (!HAS_SERVER) { showSetupHelp(); return; }
       wireEvents();
       loadWeek('');
+      if (LessonCore.Live) LessonCore.Live.start({ onRev: silentRefresh });
     }
 
     if (typeof window !== 'undefined') {
@@ -1122,7 +1198,10 @@
           lookupMy: lookupMy,
           askCancel: askCancel,
           cancelNow: cancelNow,
-          closeSheets: closeSheets
+          closeSheets: closeSheets,
+          applyFresh: applyFresh,
+          silentRefresh: silentRefresh,
+          refreshMySheetSilently: refreshMySheetSilently
         }
       };
     }
