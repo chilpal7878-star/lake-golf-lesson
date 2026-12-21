@@ -290,6 +290,9 @@
     .seg-btn span{font-size:10.5px;font-weight:700;color:var(--muted);}
     .seg-btn.is-on{background:#fff;color:var(--green);box-shadow:0 1px 3px rgba(0,0,0,.08);}
     .seg-btn:disabled{opacity:.4;}
+    /* 예약불가 관리 3분할 세그먼트 — 모바일 360~390px에서도 글씨가 한 줄로 들어가게 */
+    #blockModeSeg .seg-btn{padding:8px 2px;letter-spacing:-.04em;white-space:nowrap;}
+    @media (max-width:400px){#blockModeSeg .seg-btn{font-size:10.5px;padding:8px 1px;letter-spacing:-.05em;}}
 
     /* ── 예약된 칸: 시간 변경 (관리자 수동) ── */
     .rs-note{background:var(--gold-soft);border:1px solid var(--gold-line);color:var(--gold);border-radius:11px;
@@ -306,13 +309,12 @@
     .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;
       background:rgba(255,255,255,.96);border-top:1px solid var(--line);
       padding:6px 6px calc(6px + env(safe-area-inset-bottom));backdrop-filter:blur(8px);}
-    .tabbar-inner{display:flex;width:100%;max-width:560px;margin:0 auto;gap:2px;}
-    .tabbar-btn{flex:1;border:0;background:transparent;border-radius:11px;padding:7px 0;font-size:10.5px;font-weight:800;
+    .tabbar-inner{display:flex;width:100%;max-width:560px;margin:0 auto;gap:4px;}
+    .tabbar-btn{flex:1;border:0;background:transparent;border-radius:11px;padding:7px 1px;font-size:11px;font-weight:800;
       color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px;
-      white-space:nowrap;letter-spacing:-.045em;min-width:0;}
+      white-space:nowrap;letter-spacing:-.03em;min-width:0;}
     .tabbar-btn b{font-size:15px;line-height:1;font-weight:400;}
-    @media (max-width:400px){.tabbar-btn{font-size:9.5px;letter-spacing:-.05em;}}
-    @media (max-width:340px){.tabbar-btn{font-size:9px;letter-spacing:-.06em;}}
+    @media (max-width:370px){.tabbar-btn{font-size:10px;letter-spacing:-.04em;}}
     .tabbar-btn.is-on{background:var(--green-soft);color:var(--green);}
 
     /* ── 바텀시트 / 팝업 ── */
@@ -421,6 +423,7 @@
       <div class="seg" id="blockModeSeg">
         <button type="button" class="seg-btn is-on" data-bmode="block">차단 추가</button>
         <button type="button" class="seg-btn" data-bmode="open">정기휴무 임시 오픈</button>
+        <button type="button" class="seg-btn" data-bmode="closure">휴장일 설정</button>
       </div>
       <div class="box" id="blockForm">
         <h3 id="blkFormTitle">새로 막기</h3>
@@ -441,26 +444,25 @@
         <button type="button" class="btn-outline" id="blkAdd">예약불가 추가</button>
       </div>
       <div id="blockList"></div>
-    </section>
-
-    <section id="tabClosures" hidden>
-      <div class="sec-title"><h2>휴장일 설정</h2><span id="closureCount"></span></div>
-      <p class="hint" style="margin:0 2px 10px;font-size:11.5px;color:var(--muted);line-height:1.55">휴장일로 등록한 날은 <b>모든 프로</b>의 시간이 회원 화면에서 <b>'휴장일'</b>로 막히고 예약할 수 없습니다. 이미 잡아 둔 예약은 그대로 유지됩니다.</p>
-      <div class="box" id="closureForm">
-        <h3>휴장일 추가</h3>
-        <p class="hint">날짜를 고르고 그날 하루만인지, 매달 같은 날 반복인지 선택하세요.</p>
-        <div class="field"><label for="clDate">날짜</label><input id="clDate" type="date"></div>
-        <div class="field"><label>반복</label>
-          <div class="seg" id="clRepeatSeg" style="margin-bottom:0">
-            <button type="button" class="seg-btn is-on" data-clrepeat="once">한번만</button>
-            <button type="button" class="seg-btn" data-clrepeat="monthly">매달 반복</button>
+      <div id="closurePanel" hidden>
+        <p class="hint" style="margin:0 2px 10px;font-size:11.5px;color:var(--muted);line-height:1.55">휴장일로 등록한 날은 <b>모든 프로</b>의 시간이 회원 화면에서 <b>'휴장일'</b>로 막히고 예약할 수 없습니다. 이미 잡아 둔 예약은 그대로 유지됩니다.</p>
+        <div class="box" id="closureForm">
+          <h3>휴장일 추가</h3>
+          <p class="hint">날짜를 고르고 그날 하루만인지, 매달 같은 날 반복인지 선택하세요.</p>
+          <div class="field"><label for="clDate">날짜</label><input id="clDate" type="date"></div>
+          <div class="field"><label>반복</label>
+            <div class="seg" id="clRepeatSeg" style="margin-bottom:0">
+              <button type="button" class="seg-btn is-on" data-clrepeat="once">한번만</button>
+              <button type="button" class="seg-btn" data-clrepeat="monthly">매달 반복</button>
+            </div>
           </div>
+          <p class="hint" id="clRepeatNote" style="margin-top:6px">선택한 날짜 하루만 휴장일입니다.</p>
+          <div class="field"><label for="clReason">사유 (선택)</label><input id="clReason" type="text" maxlength="50" placeholder="예: 정기 휴장, 내부 공사"></div>
+          <button type="button" class="btn-outline" id="clAdd">휴장일 추가</button>
         </div>
-        <p class="hint" id="clRepeatNote" style="margin-top:6px">선택한 날짜 하루만 휴장일입니다.</p>
-        <div class="field"><label for="clReason">사유 (선택)</label><input id="clReason" type="text" maxlength="50" placeholder="예: 정기 휴장, 내부 공사"></div>
-        <button type="button" class="btn-outline" id="clAdd">휴장일 추가</button>
+        <div class="sec-title"><h2>등록된 휴장일</h2><span id="closureCount"></span></div>
+        <div id="closureList"></div>
       </div>
-      <div id="closureList"></div>
     </section>
 
     <section id="tabStats" hidden>
@@ -515,7 +517,6 @@
       <div class="tabbar-inner">
         <button type="button" class="tabbar-btn is-on" id="tabBtnTimetable" data-tab="timetable"><b>▦</b>시간표 관리</button>
         <button type="button" class="tabbar-btn" id="tabBtnBlocks" data-tab="blocks"><b>⊘</b>예약불가 관리</button>
-        <button type="button" class="tabbar-btn" id="tabBtnClosures" data-tab="closures"><b>📅</b>휴장일</button>
         <button type="button" class="tabbar-btn" id="tabBtnStats" data-tab="stats"><b>∑</b>레슨횟수</button>
         <button type="button" class="tabbar-btn" id="tabBtnCancels" data-tab="cancels"><b>↺</b>취소기록</button>
         <button type="button" class="tabbar-btn" id="tabBtnPros" data-tab="pros"><b>👤</b>프로 관리</button>
@@ -554,7 +555,7 @@
       pin: '', data: null, pro: null, dayIndex: 0, tab: 'timetable',
       loading: false, error: '', cancelFilter: 'all', cancelPro: 'all', slot: null, sheetUrl: '',
       statsPro: 'all', statsMonth: '',   // 레슨횟수 탭: 프로 필터 · 선택한 달(YYYY-MM, 비우면 이번 달)
-      blockMode: 'block',         // 'block' = 차단 추가 / 'open' = 일·월 임시 오픈
+      blockMode: 'block',         // 'block' = 차단 추가 / 'open' = 정기휴무 임시 오픈 / 'closure' = 휴장일 설정
       closureRepeat: 'once',      // 휴장일 설정: 'once' = 한번만 / 'monthly' = 매달 반복
       proEditId: '',              // 프로 관리: 수정 중인 프로 id (빈 값 = 새 프로)
       rs: null                    // 예약된 칸 → 시간 변경 패널 상태
@@ -863,7 +864,7 @@
       if (day.closure) {
         heads = '<div class="day-note closure"><b>휴장일</b>'
           + (day.closure.reason ? ' · ' + esc(day.closure.reason) : '')
-          + ' — 이 날은 모든 프로의 레슨을 운영하지 않습니다. <b>휴장일 설정</b> 탭에서 삭제할 수 있습니다.</div>';
+          + ' — 이 날은 모든 프로의 레슨을 운영하지 않습니다. <b>예약불가 관리 → 휴장일 설정</b>에서 삭제할 수 있습니다.</div>';
       } else if (day.regularClosed && !openCnt) {
         heads = '<div class="day-note">정기휴무일(' + esc(offDaysLabel(day.offDays)) + ')입니다. 칸을 누르면 <b>[이 시간 열기]</b>로 회원에게 열어 줄 수 있습니다.</div>';
       }
@@ -996,8 +997,7 @@
     function renderLive() {
       if (!state.data) return;
       renderTimetablePart();
-      if (state.tab === 'blocks') renderBlocks();
-      else if (state.tab === 'closures') renderClosures();
+      if (state.tab === 'blocks') { renderBlocks(); renderClosures(); }
       else if (state.tab === 'stats') renderStats();
       else if (state.tab === 'cancels') renderCancels();
       else if (state.tab === 'pros') renderPros();
@@ -1072,10 +1072,11 @@
         : '<div class="empty"><b>막아 둔 시간이 없습니다</b>필요할 때 위에서 추가하거나, 정기휴무를 임시 오픈할 수 있습니다.</div>';
     }
 
-    /* 차단 추가 ↔ 정기휴무 임시 오픈 모드 */
+    /* 차단 추가 ↔ 정기휴무 임시 오픈 ↔ 휴장일 설정 모드 */
     function setBlockMode(mode) {
-      state.blockMode = mode === 'open' ? 'open' : 'block';
+      state.blockMode = mode === 'open' ? 'open' : (mode === 'closure' ? 'closure' : 'block');
       var isOpen = state.blockMode === 'open';
+      var isClosure = state.blockMode === 'closure';
       var seg = $('blockModeSeg');
       if (seg) {
         var btns = seg.getElementsByTagName('button');
@@ -1083,6 +1084,10 @@
           btns[i].className = 'seg-btn' + (btns[i].getAttribute('data-bmode') === state.blockMode ? ' is-on' : '');
         }
       }
+      if ($('blockForm')) $('blockForm').hidden = isClosure;
+      if ($('blockList')) $('blockList').hidden = isClosure;
+      if ($('closurePanel')) $('closurePanel').hidden = !isClosure;
+      if (isClosure) { renderClosures(); return; }
       if (!$('blkFormTitle')) return;
       $('blkFormTitle').textContent = isOpen ? '정기휴무 임시 오픈 (이 시간 열기)' : '새로 막기';
       $('blkFormHint').innerHTML = isOpen
@@ -1233,7 +1238,12 @@
         + '<button type="button" class="btn-ghost" id="adClose">닫기</button>';
       openSheet('slotSheet');
       $('adClose').addEventListener('click', closeSheets);
-      $('clSheetGo').addEventListener('click', function () { closeSheets(); setTab('closures'); });
+      $('clSheetGo').addEventListener('click', function () {
+        closeSheets();
+        setTab('blocks');
+        setBlockMode('closure');
+        try { window.scrollTo(0, 0); } catch (e) {}
+      });
       $('clSheetDelete').addEventListener('click', function () {
         closeSheets();
         deleteClosure(c.id);
@@ -2016,18 +2026,15 @@
       state.tab = tab;
       $('tabTimetable').hidden = tab !== 'timetable';
       $('tabBlocks').hidden = tab !== 'blocks';
-      $('tabClosures').hidden = tab !== 'closures';
       $('tabStats').hidden = tab !== 'stats';
       $('tabCancels').hidden = tab !== 'cancels';
       $('tabPros').hidden = tab !== 'pros';
       $('tabBtnTimetable').className = 'tabbar-btn' + (tab === 'timetable' ? ' is-on' : '');
       $('tabBtnBlocks').className = 'tabbar-btn' + (tab === 'blocks' ? ' is-on' : '');
-      $('tabBtnClosures').className = 'tabbar-btn' + (tab === 'closures' ? ' is-on' : '');
       $('tabBtnStats').className = 'tabbar-btn' + (tab === 'stats' ? ' is-on' : '');
       $('tabBtnCancels').className = 'tabbar-btn' + (tab === 'cancels' ? ' is-on' : '');
       $('tabBtnPros').className = 'tabbar-btn' + (tab === 'pros' ? ' is-on' : '');
-      if (tab === 'blocks') renderBlocks();
-      if (tab === 'closures') renderClosures();
+      if (tab === 'blocks') { renderBlocks(); setBlockMode(state.blockMode); }
       if (tab === 'stats') renderStats();
       if (tab === 'cancels') renderCancels();
       if (tab === 'pros') renderPros();
