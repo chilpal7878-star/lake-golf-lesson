@@ -64,6 +64,13 @@
 --    같은 FIFO 규칙으로 고른 그 레슨권 한 장에서만 차감합니다(bookings.pass_id·pass_deducted 그대로 → 취소·복구는 항상
 --    차감된 그 레슨권으로 돌아갑니다). get_my_bookings 도 오늘 기준 가장 잘 맞는 레슨권 1장 + totalPasses·activeRemainingTotal.
 --    admin_upsert_pass 는 같은 회원의 레슨권이 이미 있어도 새 레슨권을 추가 등록합니다(중복 거부 제거).
+--  · v14(2026-12-22): '시작전' 레슨권 미리 쓰기(땡겨 쓰기) 허용 — 막는 기준은 '만료됨'(p_date > end_date)과
+--    '횟수 부족'(remaining_count < p_needed) 뿐입니다. pick_member_pass 는 p_date <= end_date 이면 시작일 전이라도
+--    쓸 수 있는 레슨권으로 고르고(만료 임박 순 end_date asc, start_date asc, id asc), 남은 횟수가 모자라면
+--    PASS_INSUFFICIENT, 모든 레슨권이 만료됐을 때만 PASS_EXPIRED 를 돌려줍니다. PASS_NOT_STARTED 차단은 없앴습니다.
+--    book_lesson·admin_book_lesson 의 v_date < start_date 차단도 제거(같은 트랜잭션 안에서 p_date <= end_date 와
+--    remaining_count >= duration 을 그대로 잠금 확인). 회원 화면 최종 확인 모달도 시작전 레슨권을 허용하고
+--    '(시작일 전 미리 사용)' 안내를 작게 표시합니다.
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -895,10 +902,8 @@ begin
       v_ppass := coalesce(v_pick->'pass', '{}'::jsonb);
       v_pstart := replace(coalesce(v_ppass->>'start_date', ''), '-', '.');
       v_pend := replace(coalesce(v_ppass->>'end_date', ''), '-', '.');
-      if coalesce(v_pick->>'state', '') = 'PASS_NOT_STARTED' then
-        return public.fail_json('PASS_NOT_STARTED',
-          '레슨권 사용 기간 전입니다. (' || v_pstart || ' ~ ' || v_pend || ')');
-      elsif coalesce(v_pick->>'state', '') = 'PASS_INSUFFICIENT' then
+      -- v14: 시작전(PASS_NOT_STARTED) 차단 없음 — 미리 쓰기 허용, 잔여 부족·만료만 막습니다
+      if coalesce(v_pick->>'state', '') = 'PASS_INSUFFICIENT' then
         return public.fail_json('PASS_INSUFFICIENT',
           '잔여 횟수가 부족합니다. (남은 횟수 ' || coalesce((v_ppass->>'remaining_count')::int, 0) || '회 · 필요 ' || v_duration || '회)');
       end if;
@@ -917,10 +922,7 @@ begin
       end if;
     else
       -- 잠금 후 한 번 더 확인(그 사이 관리자가 횟수·기간을 바꿨을 수 있음)
-      if v_date < v_pass.start_date then
-        return public.fail_json('PASS_NOT_STARTED',
-          '레슨권 사용 기간 전입니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ')');
-      end if;
+      -- v14: 시작일 전(v_date < start_date)은 막지 않습니다(땡겨 쓰기). 만료와 잔여만 확인합니다.
       if v_date > v_pass.end_date then
         return public.fail_json('PASS_EXPIRED',
           '레슨권 유효기간이 지났습니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ')');
@@ -1590,10 +1592,8 @@ begin
         v_ppass := coalesce(v_pick->'pass', '{}'::jsonb);
         v_pstart := replace(coalesce(v_ppass->>'start_date', ''), '-', '.');
         v_pend := replace(coalesce(v_ppass->>'end_date', ''), '-', '.');
-        if coalesce(v_pick->>'state', '') = 'PASS_NOT_STARTED' then
-          return public.fail_json('PASS_NOT_STARTED',
-            '레슨권 사용 기간 전입니다. (' || v_pstart || ' ~ ' || v_pend || ') [레슨권 차감]을 해제하고 저장할 수 있습니다.');
-        elsif coalesce(v_pick->>'state', '') = 'PASS_INSUFFICIENT' then
+        -- v14: 시작전(PASS_NOT_STARTED) 차단 없음 — 미리 쓰기 허용, 잔여 부족·만료만 막습니다
+        if coalesce(v_pick->>'state', '') = 'PASS_INSUFFICIENT' then
           return public.fail_json('PASS_INSUFFICIENT',
             '잔여 횟수가 부족합니다. (남은 횟수 ' || coalesce((v_ppass->>'remaining_count')::int, 0) || '회 · 필요 ' || v_duration || '회) [레슨권 차감]을 해제하고 저장할 수 있습니다.');
         end if;
@@ -1610,10 +1610,7 @@ begin
           return public.fail_json('PASS_INSUFFICIENT', '레슨권 정보가 방금 바뀌었습니다. 새로고침 후 다시 시도해 주세요.');
         end if;
       else
-        if v_date < v_pass.start_date then
-          return public.fail_json('PASS_NOT_STARTED',
-            '레슨권 사용 기간 전입니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ') [레슨권 차감]을 해제하고 저장할 수 있습니다.');
-        end if;
+        -- v14: 시작일 전(v_date < start_date)은 막지 않습니다(땡겨 쓰기). 만료와 잔여만 확인합니다.
         if v_date > v_pass.end_date then
           return public.fail_json('PASS_EXPIRED',
             '레슨권 유효기간이 지났습니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ') [레슨권 차감]을 해제하고 저장해 주세요.');
@@ -2612,15 +2609,16 @@ returns jsonb language sql stable security definer set search_path = public, pg_
   )
 $$;
 
--- 회원 1명의 레슨권 고르기 (v13) — 이름 + 회원번호가 모두 맞는 그 회원의 레슨권만 봅니다(다른 회원 정보 없음).
+-- 회원 1명의 레슨권 고르기 (v14) — 이름 + 회원번호가 모두 맞는 그 회원의 레슨권만 봅니다(다른 회원 정보 없음).
 --   · 그 회원의 레슨권이 없으면 registered=false (유연형: 레슨권 없는 회원은 그대로 예약 가능).
---   · 1순위 PASS: p_date 가 유효기간 안이고 remaining_count >= p_needed 인 레슨권 중
+--   · v14(2026-12-22): 시작전 레슨권도 미리 쓸 수 있습니다(땡겨 쓰기) — 막는 기준은 만료(p_date > end_date)와
+--     잔여 부족(remaining_count < p_needed) 뿐입니다. start_date > p_date 여도 p_date <= end_date 이면 쓸 수 있습니다.
+--   · 1순위 PASS: p_date <= end_date 이고 remaining_count >= p_needed 인 레슨권 중
 --            end_date asc, start_date asc, id asc → 만료일이 가장 빨리 끝나는 것부터(FIFO).
 --   · 쓸 수 있는 레슨권이 없으면 이유를 정확히 고릅니다:
---       PASS_INSUFFICIENT — p_date 를 포함하지만 잔여가 부족(만료 임박 순으로 한 장)
---       PASS_NOT_STARTED  — 아직 시작 전이고 잔여가 있음(시작일이 빠른 순으로 한 장)
---       PASS_EXPIRED      — 그 외(만료된 레슨권 중 최근 만료일 순으로 한 장)
---   · totalPasses: 이 회원의 전체 레슨권 장 수 · activeRemainingTotal: p_date 에 유효한 레슨권들의 잔여 합계
+--       PASS_INSUFFICIENT — p_date <= end_date 인 레슨권(시작전 포함)이 있지만 잔여가 부족(만료 임박 순으로 한 장)
+--       PASS_EXPIRED      — 모든 레슨권이 p_date > end_date (만료) — 최근 만료일 순으로 한 장
+--   · totalPasses: 이 회원의 전체 레슨권 장 수 · activeRemainingTotal: p_date 에 쓸 수 있는(p_date <= end_date) 레슨권들의 잔여 합계
 create or replace function public.pick_member_pass(
   p_name text, p_last4 text, p_date date default null, p_needed int default 1
 )
@@ -2637,7 +2635,7 @@ declare
   v_state text;
 begin
   select count(*)::int,
-         coalesce(sum(case when v_date between lp.start_date and lp.end_date then lp.remaining_count else 0 end), 0)::int
+         coalesce(sum(case when v_date <= lp.end_date then lp.remaining_count else 0 end), 0)::int
     into v_total, v_active_remaining
   from public.lesson_passes lp
   where lp.phone4 = v_last4
@@ -2649,50 +2647,37 @@ begin
       'totalPasses', 0, 'activeRemainingTotal', 0, 'passId', null, 'pass', null);
   end if;
 
-  -- 1순위: 이 예약(필요 횟수)을 실제로 쓸 수 있는 레슨권 — 만료 임박 순(FIFO)
+  -- 1순위: 이 예약(필요 횟수)을 실제로 쓸 수 있는 레슨권 — 만료 임박 순(FIFO), 시작전 레슨권도 포함(땡겨 쓰기)
   select lp.* into v_row
   from public.lesson_passes lp
   where lp.phone4 = v_last4
     and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
-    and v_date between lp.start_date and lp.end_date
+    and v_date <= lp.end_date
     and lp.remaining_count >= v_needed
   order by lp.end_date asc, lp.start_date asc, lp.id asc
   limit 1;
   if found then
     v_state := 'PASS';
   else
-    -- 2순위: 그 날짜를 포함하지만 잔여가 부족 — 만료 임박 순
+    -- 2순위: 아직 만료되지 않았지만 잔여가 부족 — 만료 임박 순
     select lp.* into v_row
     from public.lesson_passes lp
     where lp.phone4 = v_last4
       and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
-      and v_date between lp.start_date and lp.end_date
+      and v_date <= lp.end_date
     order by lp.end_date asc, lp.start_date asc, lp.id asc
     limit 1;
     if found then
       v_state := 'PASS_INSUFFICIENT';
     else
-      -- 2순위: 아직 시작 전이고 잔여가 있는 레슨권 — 시작일이 가장 빠른 것
+      -- 3순위: 모든 레슨권이 만료됨 — 최근 만료일 순
       select lp.* into v_row
       from public.lesson_passes lp
       where lp.phone4 = v_last4
         and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
-        and lp.start_date > v_date
-        and lp.remaining_count > 0
-      order by lp.start_date asc, lp.end_date asc, lp.id asc
+      order by lp.end_date desc, lp.start_date desc, lp.id desc
       limit 1;
-      if found then
-        v_state := 'PASS_NOT_STARTED';
-      else
-        -- 그 외: 만료된 레슨권 — 최근 만료일 순
-        select lp.* into v_row
-        from public.lesson_passes lp
-        where lp.phone4 = v_last4
-          and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
-        order by lp.end_date desc, lp.start_date desc, lp.id desc
-        limit 1;
-        v_state := 'PASS_EXPIRED';
-      end if;
+      v_state := 'PASS_EXPIRED';
     end if;
   end if;
 

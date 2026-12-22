@@ -417,6 +417,8 @@
     /* v13: 여러 장 보유 시 잔여 줄 아래 작은 안내(보유 전체 유효 잔여) */
     .fc-pass-all{display:block;margin-top:2px;font-size:11px;font-weight:700;color:var(--muted);
       letter-spacing:-.01em;font-variant-numeric:tabular-nums;}
+    /* v14: 시작전 레슨권 미리 쓰기(땡겨 쓰기) — 중립 회색 작은 안내 */
+    .fc-pass-early{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:-.01em;white-space:nowrap;}
     .fc-warn{margin:0 0 12px;border:1px solid #F2CDCA;background:var(--danger-soft);color:#B3261E;
       border-radius:12px;padding:10px 12px;font-size:12.5px;font-weight:800;line-height:1.5;
       text-align:center;word-break:keep-all;letter-spacing:-.01em;}
@@ -1265,7 +1267,8 @@
     }
 
     /* 레슨권(레슨횟수·유효기간) 조회 — 읽기 전용. 등록된 회원이면 예약자 바로 아래에 보여 주고,
-       유효기간 밖이거나 잔여 횟수가 부족하면 붉은 경고 + [최종 예약 확정] 비활성. */
+       유효기간이 지났거나(만료됨) 잔여 횟수가 부족하면 붉은 경고 + [최종 예약 확정] 비활성.
+       v14: 시작전 레슨권도 미리 쓸 수 있습니다(땡겨 쓰기) — 막지 않고 "(시작일 전 미리 사용)"만 작게 표시. */
     function loadFcPass(payload, seq) {
       if (!HAS_SERVER || !LessonCore.Backend.getMemberPass) return;
       var needed = payload.duration === 2 ? 2 : 1;   // v13: 2타임이면 잔여가 2회 이상인 레슨권을 고릅니다
@@ -1292,12 +1295,16 @@
       var dur = payload.duration === 2 ? 2 : 1;
       var remain = num(p.remaining_count);
       var after = Math.max(0, remain - dur);
-      /* v13: pick_member_pass 가 고른 결과 — PASS(쓸 수 있음) / PASS_INSUFFICIENT / PASS_NOT_STARTED / PASS_EXPIRED */
+      /* v14: pick_member_pass 가 고른 결과 — PASS(쓸 수 있음) / PASS_INSUFFICIENT / PASS_EXPIRED
+         시작전(PASS_NOT_STARTED) 레슨권도 미리 쓸 수 있어 막지 않습니다(땡겨 쓰기) */
       var st = (res && res.state) || '';
+      var lessonDate = payload.date || (res && res.date) || '';
       var allRemain = num(res && res.activeRemainingTotal);
       var totalPasses = num(res && res.totalPasses);
       valRow.hidden = false; cntRow.hidden = false;
-      $('fcPassVal').textContent = fmtDotDate(p.start_date) + ' ~ ' + fmtDotDate(p.end_date);
+      var earlyNote = (p.start_date && lessonDate && lessonDate < p.start_date)
+        ? ' <small class="fc-pass-early">(시작일 전 미리 사용)</small>' : '';
+      $('fcPassVal').innerHTML = esc(fmtDotDate(p.start_date) + ' ~ ' + fmtDotDate(p.end_date)) + earlyNote;
       $('fcPassCnt').textContent = num(p.total_count) + '회 중 ' + remain + '회 남음 → 확정 후 ' + after + '회';
       /* 여러 장 보유로 이 레슨권 외에 쓸 수 있는 잔여가 더 있으면 작은 안내 한 줄 */
       if (allEl) {
@@ -1310,18 +1317,13 @@
       }
 
       var msg = '';
-      var lessonDate = payload.date || (res && res.date) || '';
-      if (st === 'PASS_NOT_STARTED') {
-        msg = '레슨권 사용 기간 전입니다.<br>유효기간 ' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date)) + ' 에 예약할 수 있습니다.';
-      } else if (st === 'PASS_EXPIRED') {
+      if (st === 'PASS_EXPIRED') {
         msg = '레슨권 유효기간이 지났습니다.<br>유효기간 ' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date));
       } else if (st === 'PASS_INSUFFICIENT') {
         msg = '잔여 횟수 부족 — 남은 ' + remain + '회 · ' + dur + '타임은 ' + dur + '회 필요';
       } else if (!st) {
-        /* 구버전 응답 호환(state 없음) */
-        if (lessonDate && p.start_date && lessonDate < p.start_date) {
-          msg = '레슨권 사용 기간 전입니다.<br>유효기간 ' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date)) + ' 이후에 예약할 수 있습니다.';
-        } else if (lessonDate && p.end_date && lessonDate > p.end_date) {
+        /* 구버전 응답 호환(state 없음) — v14: 시작일 전은 막지 않습니다 */
+        if (lessonDate && p.end_date && lessonDate > p.end_date) {
           msg = '레슨권 유효기간이 지났습니다.<br>유효기간 ' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date));
         } else if (remain < dur) {
           msg = '잔여 횟수 부족 — 남은 ' + remain + '회 · ' + dur + '타임은 ' + dur + '회 필요';
@@ -1397,7 +1399,7 @@
           toast((res && res.message) || '예약에 실패했습니다. 잠시 후 다시 시도해 주세요.');
           if (res && (res.code === 'SLOT_TAKEN' || res.code === 'PAST_SLOT' || res.code === 'INVALID_DURATION' || res.code === 'INVALID_TIME'
             || res.code === 'DAILY_LIMIT' || res.code === 'ADJACENT_BOOKING'
-            || res.code === 'PASS_EXPIRED' || res.code === 'PASS_NOT_STARTED' || res.code === 'PASS_INSUFFICIENT')) {
+            || res.code === 'PASS_EXPIRED' || res.code === 'PASS_INSUFFICIENT')) {
             closeSheets();
             loadWeek(state.data ? state.data.week.start : '');
           }
