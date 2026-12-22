@@ -752,6 +752,7 @@
     data.cancelsSameDay = raw.cancelsSameDay || 0;
     data.cancelsByPro = raw.cancelsByPro || {};
     data.lessonStats = raw.lessonStats;
+    data.passes = raw.passes || [];
     data.admin = true;
     data.sheetUrl = DB_EDITOR_URL;
     return data;
@@ -796,6 +797,10 @@
     bookLesson: function (payload) { return rpc('book_lesson', { p_payload: payload }); },
     cancelLesson: function (payload) { return rpc('cancel_lesson', { p_payload: payload }); },
     getMyBookings: function (payload) { return rpc('get_my_bookings', { p_payload: payload }); },
+    /* 회원 1명 레슨권(레슨횟수·유효기간) — 이름 + 회원번호가 맞는 본인 것만. 없으면 registered:false */
+    getMemberPass: function (name, last4, date) {
+      return rpc('get_member_pass', { p_name: name || '', p_last4: last4 || '', p_date: date || null });
+    },
     /* GDR 타석 실시간 현황 (public.gdr_status — 매장 PC 확장이 올림) */
     getGdrStatus: function () { return rpc('get_gdr_status', {}); },
     adminGetData: function (pin, weekStart) {
@@ -805,7 +810,13 @@
       });
     },
     adminExportAll: function (pin) { return rpc('admin_export_all', { p_pin: pin }); },
-    adminBookLesson: function (pin, payload) { return rpc('admin_book_lesson', { p_pin: pin, p_payload: payload }); },
+    adminBookLesson: function (pin, payload) {
+      payload = payload || {};
+      return rpc('admin_book_lesson', {
+        p_pin: pin, p_payload: payload,
+        p_deduct_pass: payload.deductPass !== false
+      });
+    },
     adminCancelLesson: function (pin, payload) { return rpc('admin_cancel_lesson', { p_pin: pin, p_payload: payload }); },
     /* 관리자: 같은 날 · 같은 프로 안에서 예약 시간 수동 변경 (취소기록 없음) */
     adminRescheduleLesson: function (pin, payload) {
@@ -837,7 +848,31 @@
         p_off_days: (payload.off_days !== undefined && payload.off_days !== null) ? payload.off_days : [0, 1]
       });
     },
-    adminDeletePro: function (pin, id) { return rpc('admin_delete_pro', { p_pin: pin, p_id: id }); }
+    adminDeletePro: function (pin, id) { return rpc('admin_delete_pro', { p_pin: pin, p_id: id }); },
+    /* 관리자: 회원 레슨권(레슨횟수·유효기간) 목록 · 등록/수정 · 빠른 +1/-1 · 삭제 */
+    adminListPasses: function (pin) { return rpc('admin_list_passes', { p_pin: pin }); },
+    adminUpsertPass: function (pin, p) {
+      p = p || {};
+      var hasRemain = p.remaining_count !== undefined && p.remaining_count !== null && p.remaining_count !== '';
+      return rpc('admin_upsert_pass', {
+        p_pin: pin,
+        p_id: (p.id !== undefined && p.id !== null && p.id !== '') ? Number(p.id) : null,
+        p_name: p.name || '',
+        p_phone4: p.phone4 || '',
+        p_start_date: p.start_date || null,
+        p_end_date: p.end_date || null,
+        p_total_count: Number(p.total_count) || 0,
+        p_remaining_count: hasRemain ? Number(p.remaining_count) : (Number(p.total_count) || 0),
+        p_memo: p.memo || '',
+        p_link_existing: p.link_existing === true
+      });
+    },
+    adminAdjustPass: function (pin, id, delta) {
+      return rpc('admin_adjust_pass', { p_pin: pin, p_id: Number(id) || null, p_delta: Number(delta) || 0 });
+    },
+    adminDeletePass: function (pin, id) {
+      return rpc('admin_delete_pass', { p_pin: pin, p_id: Number(id) || null });
+    }
   };
 
   /* ────────────────────────── 실시간 자동 새로고침 (Live) ──────────────────────────

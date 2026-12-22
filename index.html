@@ -27,6 +27,7 @@
       --shadow:0 1px 2px rgba(21,36,27,.05), 0 8px 24px rgba(21,36,27,.06);
     }
     *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+    [hidden]{display:none !important;}
     html,body{margin:0;padding:0;}
     body{
       background:var(--bg); color:var(--ink);
@@ -294,6 +295,22 @@
 
     /* ── 내 예약 ── */
     .my-item{border:1px solid var(--line);border-radius:14px;padding:12px 13px;margin-bottom:8px;background:#fff;}
+    /* v11: 내 예약 — 내 레슨권 배지 (유효기간·남은 횟수) */
+    .my-pass{display:flex;align-items:center;gap:6px;flex-wrap:wrap;border:1px solid var(--green-line);
+      background:var(--green-soft);border-radius:12px;padding:9px 11px;margin:0 0 10px;
+      font-size:12.5px;font-weight:800;color:var(--green);line-height:1.4;letter-spacing:-.01em;}
+    .my-pass b{color:var(--ink);font-weight:800;font-variant-numeric:tabular-nums;}
+    .my-pass .my-pass-tag{flex:none;font-size:10.5px;font-weight:800;background:#fff;border:1px solid var(--green-line);
+      border-radius:999px;padding:1px 7px;color:var(--green);}
+    .my-pass .my-pass-st{flex:none;font-size:10.5px;font-weight:800;border-radius:999px;padding:1px 7px;
+      background:var(--green);color:#fff;}
+    .my-pass.is-bad{border-color:#F2CDCA;background:var(--danger-soft);color:var(--danger);}
+    .my-pass.is-bad b{color:var(--danger);}
+    .my-pass.is-bad .my-pass-tag{border-color:#F2CDCA;color:var(--danger);}
+    .my-pass.is-bad .my-pass-st{background:var(--danger);color:#fff;}
+    .my-pass.is-soon{border-color:var(--gold-line);background:var(--gold-soft);color:var(--gold);}
+    .my-pass.is-soon .my-pass-tag{border-color:var(--gold-line);color:var(--gold);}
+    .my-pass.is-soon .my-pass-st{background:var(--gold);color:#fff;}
     .my-top{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap;}
     .tag{font-size:10.5px;font-weight:800;padding:3px 8px;border-radius:999px;background:var(--green-soft);
       color:var(--green-2);border:1px solid var(--green-line);}
@@ -387,11 +404,19 @@
     .fc-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;
       border-bottom:1px dashed var(--line);}
     .fc-row:last-child{border-bottom:0;}
+    .fc-row.is-last{border-bottom:0;}
     .fc-k{flex:none;font-size:12.5px;font-weight:800;color:var(--muted);}
     .fc-v{min-width:0;font-size:15.5px;font-weight:800;color:var(--ink);text-align:right;
       letter-spacing:-.02em;line-height:1.35;font-variant-numeric:tabular-nums;word-break:keep-all;overflow-wrap:anywhere;}
     .fc-hint{margin:0 0 14px;text-align:center;font-size:12.5px;font-weight:800;color:var(--green);
       line-height:1.5;word-break:keep-all;}
+    /* v11: 예약 최종 확인 모달 — 레슨권 유효기간·잔여 횟수 / 붉은 경고 */
+    .fc-pass-k{display:inline-block;font-size:10.5px;font-weight:800;color:var(--green);
+      background:var(--green-soft);border:1px solid var(--green-line);border-radius:999px;padding:1px 7px;margin-right:5px;}
+    .fc-warn{margin:0 0 12px;border:1px solid #F2CDCA;background:var(--danger-soft);color:#B3261E;
+      border-radius:12px;padding:10px 12px;font-size:12.5px;font-weight:800;line-height:1.5;
+      text-align:center;word-break:keep-all;letter-spacing:-.01em;}
+    .fc-warn b{font-weight:900;}
     .fc-actions{display:flex;gap:8px;align-items:stretch;}
     .fc-actions .btn-ghost{flex:1;width:auto;height:50px;margin-top:0;border-radius:14px;font-size:15px;min-width:0;}
     .fc-actions .btn-primary{flex:1.35;width:auto;height:50px;border-radius:14px;font-size:15.5px;min-width:0;padding:0 8px;
@@ -499,7 +524,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261222c"></script>
+  <script src="app-core.js?v=20261222d"></script>
   <script>
   (function () {
     'use strict';
@@ -1218,7 +1243,75 @@
     }
 
     /* ── 예약 최종 확인 모달 ── */
+    var fcPassSeq = 0, fcBusy = false;
+
+    function fmtDotDate(d) { return String(d == null ? '' : d).replace(/-/g, '.'); }
+
+    /* .fc-rows 안에서 화면에 보이는 마지막 줄 밑줄을 없앤다 (숨긴 레슨권 줄이 뒤에 있어도) */
+    function markFcRowsLast() {
+      var card = $('fcCard');
+      if (!card) return;
+      var rows = card.querySelectorAll('.fc-rows .fc-row');
+      var lastVisible = null;
+      for (var i = 0; i < rows.length; i++) {
+        rows[i].classList.remove('is-last');
+        if (!rows[i].hidden) lastVisible = rows[i];
+      }
+      if (lastVisible) lastVisible.classList.add('is-last');
+    }
+
+    /* 레슨권(레슨횟수·유효기간) 조회 — 읽기 전용. 등록된 회원이면 예약자 바로 아래에 보여 주고,
+       유효기간 밖이거나 잔여 횟수가 부족하면 붉은 경고 + [최종 예약 확정] 비활성. */
+    function loadFcPass(payload, seq) {
+      if (!HAS_SERVER || !LessonCore.Backend.getMemberPass) return;
+      LessonCore.Backend.getMemberPass(payload.name, payload.last4, payload.date).then(function (res) {
+        if (seq !== fcPassSeq || !isFinalConfirmOpen()) return;
+        renderFcPass(res, payload);
+      }, function () {
+        /* 통신 실패 시에는 그대로 두고, 최종 확정 때 서버가 다시 확인합니다 */
+      });
+    }
+
+    function renderFcPass(res, payload) {
+      var valRow = $('fcPassValRow'), cntRow = $('fcPassCntRow'), warn = $('fcWarn'), go = $('fcGo');
+      if (!valRow || !cntRow) return;
+      var p = (res && res.ok && res.registered && res.pass) ? res.pass : null;
+      if (!p) {
+        valRow.hidden = true; cntRow.hidden = true;
+        if (warn) { warn.hidden = true; warn.innerHTML = ''; }
+        if (go && !fcBusy) { go.disabled = false; go.textContent = '최종 예약 확정'; }
+        markFcRowsLast();
+        return;
+      }
+      var dur = payload.duration === 2 ? 2 : 1;
+      var remain = num(p.remaining_count);
+      var after = Math.max(0, remain - dur);
+      valRow.hidden = false; cntRow.hidden = false;
+      $('fcPassVal').textContent = fmtDotDate(p.start_date) + ' ~ ' + fmtDotDate(p.end_date);
+      $('fcPassCnt').textContent = num(p.total_count) + '회 중 ' + remain + '회 남음 → 확정 후 ' + after + '회';
+
+      var msg = '';
+      var lessonDate = payload.date || (res && res.date) || '';
+      if (lessonDate && p.start_date && lessonDate < p.start_date) {
+        msg = '레슨권 사용 기간 전입니다.<br>유효기간 ' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date)) + ' 이후에 예약할 수 있습니다.';
+      } else if (lessonDate && p.end_date && lessonDate > p.end_date) {
+        msg = '레슨권 유효기간이 지났습니다.<br>유효기간 ' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date));
+      } else if (remain < dur) {
+        msg = '잔여 횟수 부족 — 남은 ' + remain + '회 · ' + dur + '타임은 ' + dur + '회 필요';
+      }
+      if (warn) {
+        if (msg) { warn.hidden = false; warn.innerHTML = msg; }
+        else { warn.hidden = true; warn.innerHTML = ''; }
+      }
+      if (go && !fcBusy) {
+        go.disabled = !!msg;
+        go.textContent = '최종 예약 확정';
+      }
+      markFcRowsLast();
+    }
+
     function openFinalConfirm(payload, meta, pro, name, last4) {
+      fcBusy = false;
       $('fcCard').innerHTML = ''
         + '<div class="fc-head">'
         + '<div class="fc-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none">'
@@ -1231,7 +1324,10 @@
         + '<div class="fc-row"><span class="fc-k">날짜</span><span class="fc-v">' + esc(confirmDateText(meta)) + '</span></div>'
         + '<div class="fc-row"><span class="fc-k">시간</span><span class="fc-v">' + esc(confirmTimeText(payload.time, payload.duration)) + '</span></div>'
         + '<div class="fc-row"><span class="fc-k">예약자</span><span class="fc-v">' + esc(name) + ' (회원번호 ' + esc(last4) + ')</span></div>'
+        + '<div class="fc-row" id="fcPassValRow" hidden><span class="fc-k">유효기간</span><span class="fc-v" id="fcPassVal"></span></div>'
+        + '<div class="fc-row" id="fcPassCntRow" hidden><span class="fc-k">잔여 횟수</span><span class="fc-v" id="fcPassCnt"></span></div>'
         + '</div>'
+        + '<div class="fc-warn" id="fcWarn" hidden></div>'
         + '<p class="fc-hint">아래 [최종 예약 확정] 버튼을 눌러야 예약이 완료됩니다.</p>'
         + '<div class="fc-actions">'
         + '<button type="button" class="btn-ghost" id="fcBack">다시 확인</button>'
@@ -1240,14 +1336,15 @@
       $('finalConfirm').classList.add('is-on');
       $('fcBack').addEventListener('click', closeFinalConfirm);
       $('fcGo').addEventListener('click', function () { doSubmitBooking(payload); });
+      markFcRowsLast();
+      loadFcPass(payload, ++fcPassSeq);
     }
 
     /* 다시 확인 / Esc / 바깥 클릭 — 최종 확인 모달만 닫고 예약 시트·입력값은 그대로 둡니다 */
     function closeFinalConfirm() {
       var box = $('finalConfirm');
       if (!box || !box.classList.contains('is-on')) return;
-      var go = $('fcGo');
-      if (go && go.disabled) return;   // 전송 중에는 닫지 않습니다
+      if (fcBusy) return;   // 전송 중에는 닫지 않습니다
       box.classList.remove('is-on');
     }
 
@@ -1258,17 +1355,21 @@
 
     function doSubmitBooking(payload) {
       var go = $('fcGo');
+      if (fcBusy) return;
       if (go && go.disabled) return;
+      fcBusy = true;
       if (go) { go.disabled = true; go.textContent = '예약하는 중…'; }
 
       callServer('bookLesson', payload, function (res) {
+        fcBusy = false;
         if (go) { go.disabled = false; go.textContent = '최종 예약 확정'; }
         if (!res || !res.ok) {
           closeFinalConfirm();
           syncBookingSheet();
           toast((res && res.message) || '예약에 실패했습니다. 잠시 후 다시 시도해 주세요.');
           if (res && (res.code === 'SLOT_TAKEN' || res.code === 'PAST_SLOT' || res.code === 'INVALID_DURATION' || res.code === 'INVALID_TIME'
-            || res.code === 'DAILY_LIMIT' || res.code === 'ADJACENT_BOOKING')) {
+            || res.code === 'DAILY_LIMIT' || res.code === 'ADJACENT_BOOKING'
+            || res.code === 'PASS_EXPIRED' || res.code === 'PASS_NOT_STARTED' || res.code === 'PASS_INSUFFICIENT')) {
             closeSheets();
             loadWeek(state.data ? state.data.week.start : '');
           }
@@ -1276,16 +1377,17 @@
         }
         closeFinalConfirm();
         saveMember(payload.name, payload.last4);
-        showSuccess(res.booked);
+        showSuccess(res.booked, res.pass);
         loadWeek(state.data ? state.data.week.start : '');
       }, function (err) {
+        fcBusy = false;
         if (go) { go.disabled = false; go.textContent = '최종 예약 확정'; }
         syncBookingSheet();
         toast('통신 오류: ' + ((err && err.message) || err));
       });
     }
 
-    function showSuccess(b) {
+    function showSuccess(b, passInfo) {
       $('bkBody').innerHTML = ''
         + '<div class="done">'
         + '<div class="done-mark">✓</div>'
@@ -1297,6 +1399,7 @@
         + summaryRow('회원', b.name)
         + summaryRow('담당 프로', b.period + ' · ' + b.proName + ' 프로')
         + summaryRow('수업 길이', durationText(b.duration))
+        + (passInfo ? summaryRow('레슨권', '남은 횟수 ' + num(passInfo.remaining_count) + '회 / 총 ' + num(passInfo.total_count) + '회 (' + fmtDotDate(passInfo.start_date) + ' ~ ' + fmtDotDate(passInfo.end_date) + ')') : '')
         + '</div>'
         + '<p class="warn"><span>!</span><span><b>당일 취소는 1회 차감됩니다.</b> 취소는 [내 예약]에서 하실 수 있습니다.</span></p>'
         + '<button type="button" class="btn-primary" id="doneOk">확인</button>';
@@ -1336,6 +1439,21 @@
       });
     }
 
+    /* 내 예약 — 등록된 레슨권이 있으면 유효기간·남은 횟수를 한 줄 배지로 보여 줍니다 */
+    function passBadgeHtml(p) {
+      var st = p.status || 'active';
+      var cls = 'my-pass' + ((st === 'expired' || st === 'exhausted') ? ' is-bad' : (st === 'upcoming' ? ' is-soon' : ''));
+      var label = st === 'expired' ? '만료됨' : st === 'exhausted' ? '횟수 소진' : st === 'upcoming' ? '시작 전' : '이용중';
+      var total = num(p.total_count), remain = num(p.remaining_count);
+      var detail = st === 'upcoming'
+        ? (fmtDotDate(p.start_date) + ' ~ ' + fmtDotDate(p.end_date) + ' · ' + total + '회')
+        : (total + '회 중 ' + remain + '회 남음 · ~' + fmtDotDate(p.end_date));
+      return '<div class="' + cls + '">'
+        + '<span class="my-pass-tag">레슨권</span>'
+        + '<span class="my-pass-st">' + esc(label) + '</span>'
+        + '<b>' + esc(detail) + '</b></div>';
+    }
+
     function renderMyResult() {
       if (state.myLoading) return '<div class="loading"><div class="spinner"></div>조회 중…</div>';
       if (!state.my) return '';
@@ -1344,6 +1462,7 @@
       }
       var list = state.my.bookings || [];
       var html = '';
+      if (state.my.pass) html += passBadgeHtml(state.my.pass);
       if (!list.length) {
         html += '<div class="empty" style="padding:26px 6px"><b>앞으로의 예약이 없습니다</b>'
           + '이름과 회원번호를 다시 확인해 주세요.</div>';

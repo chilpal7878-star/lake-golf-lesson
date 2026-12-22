@@ -35,6 +35,12 @@
 --  · v10(2026-12-22): GDR 타석 실시간 현황 public.gdr_status (1행 덮어쓰기) + get_gdr_status() ·
 --    update_gdr_status(p_pin, p_bays). 매장 PC 크롬 확장이 타석 번호·상태·남은시간·예상종료시간
 --    4개 값만 올리고(다른 키는 폐기), 회원 화면 `타석 현황` 모달이 읽습니다. PIN 필수.
+--  · v11(2026-12-22): 회원 레슨권(레슨횟수·유효기간) public.lesson_passes + 자동 차감·복구(유연형).
+--    레슨권 없는 회원은 기존처럼 예약 가능. 등록된 회원(정규화 이름 + 회원번호 4자리)만
+--    유효기간·잔여 횟수를 확인하고, 예약 시 차감(bookings.pass_id·pass_deducted 기록),
+--    회원 사전 취소·관리자 취소는 복구(회원 당일 취소는 차감 유지, 관리자 취소는 당일도 복구).
+--    get_member_pass · admin_list_passes · admin_upsert_pass · admin_adjust_pass · admin_delete_pass,
+--    admin_book_lesson 에 p_deduct_pass(기본 true) 추가, admin_reschedule_lesson 은 차감 변화 없음.
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -157,6 +163,31 @@ alter table public.admin_config  enable row level security;
 alter table public.pros          enable row level security;
 -- (정책을 만들지 않음 → anon/authenticated 직접 읽기·쓰기 불가. RPC 로만 접근)
 
+-- ── v11: 회원 레슨권 (레슨횟수 · 유효기간) public.lesson_passes ─────────────
+--  · 회원 한 명(정규화 이름 + 회원번호 4자리)에 한 장. RLS 켜고 정책 없음 → RPC 로만 접근.
+--  · 유연형: 레슨권이 없는 회원은 기존처럼 예약할 수 있습니다.
+create table if not exists public.lesson_passes (
+  id bigserial primary key,
+  name text not null,
+  phone4 text not null check (phone4 ~ '^[0-9]{4}$'),
+  start_date date not null,
+  end_date date not null check (end_date >= start_date),
+  total_count integer not null check (total_count >= 0),
+  remaining_count integer not null default 0 check (remaining_count >= 0),
+  memo text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+-- 같은 회원(이름 공백 무시·대소문자 무시 + 회원번호 4자리)은 레슨권 1장
+create unique index if not exists lesson_passes_member_uidx
+  on public.lesson_passes ((lower(public.name_key(name))), phone4);
+alter table public.lesson_passes enable row level security;
+-- (정책을 만들지 않음 → anon/authenticated 직접 읽기·쓰기 불가. RPC 로만 접근)
+
+-- v11: 예약이 어느 레슨권에서 몇 회 차감했는지 기록 (기존 행은 null / 0 → 차감 없음)
+alter table public.bookings add column if not exists pass_id bigint references public.lesson_passes(id) on delete set null;
+alter table public.bookings add column if not exists pass_deducted integer not null default 0;
+
 -- 프로 관리(public.pros)로 프로를 자유롭게 추가·수정할 수 있게 프로 ID 고정 체크를 풉니다.
 alter table public.bookings drop constraint if exists bookings_pro_id_check;
 
@@ -216,6 +247,10 @@ create trigger trg_sync_holidays after insert or update or delete on public.holi
 
 drop trigger if exists trg_sync_closures on public.closures;
 create trigger trg_sync_closures after insert or update or delete on public.closures
+  for each statement execute function public.bump_sync_rev();
+
+drop trigger if exists trg_sync_lesson_passes on public.lesson_passes;
+create trigger trg_sync_lesson_passes after insert or update or delete on public.lesson_passes
   for each statement execute function public.bump_sync_rev();
 
 create or replace function public.lesson_rev()
@@ -712,6 +747,7 @@ declare
   v_now text; v_today_key text; v_blocks jsonb; v_st jsonb;
   v_t text; v_cnt int; v_overlap boolean; v_adjacent boolean;
   v_dow text; v_date_s text; v_end_t text; v_msg text; v_reason text; v_cl jsonb;
+  v_pass public.lesson_passes%rowtype; v_pass_id bigint; v_pass_remaining int;
 begin
   v_name := public.norm_name(p_payload->>'name');
   v_last4 := public.norm_last4(p_payload->>'last4');
@@ -816,13 +852,51 @@ begin
     end if;
   end loop;
 
+  -- v11: 회원 레슨권(유연형) — 등록된 회원은 유효기간·잔여 횟수를 확인하고 예약과 같은 트랜잭션에서 차감합니다.
+  --      레슨권이 없는 회원은 기존처럼 그대로 예약됩니다.
+  select lp.* into v_pass
+  from public.lesson_passes lp
+  where lp.phone4 = v_last4
+    and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
+  limit 1;
+  if found then
+    v_pass_id := v_pass.id;
+    perform pg_advisory_xact_lock(hashtext('pass|' || v_pass_id));
+    select lp.* into v_pass from public.lesson_passes lp where lp.id = v_pass_id;
+    if v_date < v_pass.start_date then
+      return public.fail_json('PASS_NOT_STARTED',
+        '레슨권 사용 기간 전입니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ')');
+    end if;
+    if v_date > v_pass.end_date then
+      return public.fail_json('PASS_EXPIRED',
+        '레슨권 유효기간이 지났습니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ')');
+    end if;
+    if v_pass.remaining_count < v_duration then
+      return public.fail_json('PASS_INSUFFICIENT',
+        '잔여 횟수가 부족합니다. (남은 횟수 ' || v_pass.remaining_count || '회 · 필요 ' || v_duration || '회)');
+    end if;
+  end if;
+
   begin
     foreach v_t in array v_times loop
-      insert into public.bookings(date, dow, pro_id, time, name, last4, booked_at, status)
-      values (v_date, public.dow_label(v_date), v_pro, v_t, v_name, v_last4, now(), '예약');
+      insert into public.bookings(date, dow, pro_id, time, name, last4, booked_at, status, pass_id, pass_deducted)
+      values (v_date, public.dow_label(v_date), v_pro, v_t, v_name, v_last4, now(), '예약',
+              v_pass_id,
+              case when v_pass_id is not null and v_t = v_times[1] then v_duration else 0 end);
     end loop;
+    if v_pass_id is not null then
+      update public.lesson_passes lp
+         set remaining_count = lp.remaining_count - v_duration, updated_at = now()
+       where lp.id = v_pass_id and lp.remaining_count >= v_duration
+       returning lp.remaining_count into v_pass_remaining;
+      if v_pass_remaining is null then
+        raise exception 'PASS_INSUFFICIENT' using errcode = 'P0001';
+      end if;
+    end if;
   exception when unique_violation then
     return public.fail_json('SLOT_TAKEN', '방금 다른 회원이 예약했습니다. 새로고침 후 다시 선택해 주세요.');
+  when sqlstate 'P0001' then
+    return public.fail_json('PASS_INSUFFICIENT', '잔여 횟수가 부족합니다. 새로고침 후 다시 시도해 주세요.');
   end;
 
   v_dow := public.dow_label(v_date);
@@ -831,6 +905,10 @@ begin
   return jsonb_build_object(
     'ok', true,
     'message', '예약이 완료되었습니다.',
+    'pass', case when v_pass_id is not null then jsonb_build_object(
+        'id', v_pass_id, 'total_count', v_pass.total_count, 'remaining_count', v_pass_remaining,
+        'start_date', to_char(v_pass.start_date, 'YYYY-MM-DD'), 'end_date', to_char(v_pass.end_date, 'YYYY-MM-DD')
+      ) else null end,
     'booked', jsonb_build_object(
       'pro', v_pro, 'proName', public.pro_name(v_pro), 'period', public.pro_period(v_pro),
       'date', v_date_s, 'dow', v_dow, 'dateLabel', public.short_date(v_date),
@@ -850,6 +928,7 @@ declare
   v_times text[]; v_names text[];
   v_i int; v_n int; v_lo int; v_hi int;
   v_start text; v_last text; v_end text; v_first_name text; v_cnt int;
+  v_refund_row record; v_refund_total int := 0;
 begin
   v_name := public.norm_name(p_payload->>'name');
   v_last4 := public.norm_last4(p_payload->>'last4');
@@ -908,6 +987,26 @@ begin
   v_first_name := v_names[v_lo];
   v_cnt := v_hi - v_lo + 1;
 
+  -- v11: 회원 사전 취소(전날 자정 전)는 레슨권 차감분을 복구하고, 당일 취소는 차감을 그대로 둡니다.
+  if not v_same_day then
+    for v_refund_row in
+      select b.pass_id, sum(b.pass_deducted)::int as amt
+      from public.bookings b
+      where b.pro_id = v_pro and b.date = v_date
+        and b.time = any(v_times[v_lo:v_hi])
+        and b.last4 = v_last4
+        and public.name_key(b.name) = public.name_key(v_name)
+        and b.pass_id is not null and b.pass_deducted > 0
+      group by b.pass_id
+    loop
+      update public.lesson_passes lp
+         set remaining_count = least(lp.total_count, lp.remaining_count + v_refund_row.amt),
+             updated_at = now()
+       where lp.id = v_refund_row.pass_id;
+      if found then v_refund_total := v_refund_total + v_refund_row.amt; end if;
+    end loop;
+  end if;
+
   delete from public.bookings b
   where b.pro_id = v_pro and b.date = v_date
     and b.time = any(v_times[v_lo:v_hi])
@@ -921,6 +1020,7 @@ begin
   return jsonb_build_object(
     'ok', true,
     'sameDay', v_same_day,
+    'passRefunded', v_refund_total,
     'message', case when v_same_day
       then '당일 취소로 처리되었습니다. 안내드린 대로 당일 취소는 ' || v_cnt || '회 차감됩니다.'
       else '예약이 취소되었습니다. 비워진 시간은 다른 회원이 예약할 수 있습니다.' end,
@@ -951,6 +1051,7 @@ language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   v_name text; v_last4 text; v_now text; v_today_key text;
   v_list jsonb; v_cancel_count int; v_cur_month text;
+  v_pass public.lesson_passes%rowtype; v_pass_json jsonb;
 begin
   v_name := public.norm_name(p_payload->>'name');
   v_last4 := public.norm_last4(p_payload->>'last4');
@@ -1011,8 +1112,19 @@ begin
     and public.name_key(c.name) = public.name_key(v_name)
     and to_char(c.cancelled_at at time zone 'Asia/Seoul', 'YYYY-MM') = v_cur_month;
 
+  -- v11: 회원 본인 레슨권(있는 경우) — `내 예약` 에 유효기간·잔여 횟수 표시용
+  select lp.* into v_pass
+  from public.lesson_passes lp
+  where lp.phone4 = v_last4
+    and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
+  limit 1;
+  if found then
+    v_pass_json := public.pass_to_json(v_pass, public.kr_today());
+  end if;
+
   return jsonb_build_object(
-    'ok', true, 'name', v_name, 'bookings', v_list, 'sameDayCancelCount', v_cancel_count
+    'ok', true, 'name', v_name, 'bookings', v_list, 'sameDayCancelCount', v_cancel_count,
+    'pass', v_pass_json
   );
 end $$;
 
@@ -1126,7 +1238,7 @@ declare
   v_today date := public.kr_today();
   v_ws date; v_we date;
   v_bookings jsonb; v_blocks jsonb; v_cancels jsonb; v_pros jsonb;
-  v_total int; v_same int; v_bypro jsonb; v_stats jsonb;
+  v_total int; v_same int; v_bypro jsonb; v_stats jsonb; v_passes jsonb;
 begin
   if not public.admin_check_pin(p_pin) then
     return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
@@ -1199,6 +1311,11 @@ begin
 
   v_stats := public.lesson_stats(v_today);
 
+  -- v11: 회원 레슨권 전체 목록 (관리자 `레슨횟수 → 회원 레슨권 관리` 탭)
+  select coalesce(jsonb_agg(public.pass_to_json(lp, v_today) order by lp.id desc), '[]'::jsonb)
+    into v_passes
+  from public.lesson_passes lp;
+
   return jsonb_build_object(
     'ok', true, 'admin', true,
     'today', public.kr_today_key(),
@@ -1213,6 +1330,7 @@ begin
     'cancelsByPro', v_bypro,
     'lessonStats', v_stats,
     'closures', public.closures_json(),
+    'passes', v_passes,
     'pros', v_pros
   );
 end $$;
@@ -1222,7 +1340,7 @@ create or replace function public.admin_export_all(p_pin text)
 returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
-  v_bookings jsonb; v_cancels jsonb; v_blocks jsonb;
+  v_bookings jsonb; v_cancels jsonb; v_blocks jsonb; v_passes jsonb;
 begin
   if not public.admin_check_pin(p_pin) then
     return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
@@ -1275,6 +1393,10 @@ begin
     into v_blocks
   from public.blocked_slots b;
 
+  select coalesce(jsonb_agg(public.pass_to_json(lp, public.kr_today()) order by lp.id desc), '[]'::jsonb)
+    into v_passes
+  from public.lesson_passes lp;
+
   return jsonb_build_object(
     'ok', true,
     'exportedAt', public.kr_now_key(),
@@ -1282,12 +1404,17 @@ begin
     'bookings', v_bookings,
     'cancels', v_cancels,
     'blocks', v_blocks,
-    'closures', public.closures_json()
+    'closures', public.closures_json(),
+    'passes', v_passes
   );
 end $$;
 
 -- ── 관리자: 대리 예약 (하루 1회 제한 없음, 정기휴무 시간도 저장) ────────────
-create or replace function public.admin_book_lesson(p_pin text, p_payload jsonb)
+--  v11: p_deduct_pass(기본 true) — 같은 이름·회원번호의 레슨권이 있으면 유효기간·잔여 횟수를 확인하고
+--  차감합니다(true). false 면 차감 없이 저장합니다. 레슨권이 없으면 그대로 저장됩니다.
+--  반환형이 바뀌었으므로 이전 2인자 버전은 먼저 지웁니다.
+drop function if exists public.admin_book_lesson(text, jsonb);
+create or replace function public.admin_book_lesson(p_pin text, p_payload jsonb, p_deduct_pass boolean default true)
 returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
@@ -1296,6 +1423,7 @@ declare
   v_now text; v_blocks jsonb; v_st jsonb; v_t text; v_date_s text;
   v_dow text; v_end_t text; v_msg text; v_reason text; v_reg_note text; v_st0 jsonb;
   v_cl jsonb;
+  v_deduct boolean; v_pass public.lesson_passes%rowtype; v_pass_id bigint; v_pass_remaining int;
 begin
   if not public.admin_check_pin(p_pin) then
     return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
@@ -1375,13 +1503,53 @@ begin
   v_reg_note := case when public.is_pro_off_day(v_pro, v_date) and not coalesce((v_st0->>'opened')::boolean, false)
     then ' (정기휴무 시간에 넣은 대리 예약)' else '' end;
 
+  -- v11: 관리자 대리 예약 레슨권 차감(p_deduct_pass, 기본 true)
+  v_deduct := coalesce(p_deduct_pass, true);
+  if v_deduct then
+    select lp.* into v_pass
+    from public.lesson_passes lp
+    where lp.phone4 = v_last4
+      and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
+    limit 1;
+    if found then
+      v_pass_id := v_pass.id;
+      perform pg_advisory_xact_lock(hashtext('pass|' || v_pass_id));
+      select lp.* into v_pass from public.lesson_passes lp where lp.id = v_pass_id;
+      if v_date < v_pass.start_date then
+        return public.fail_json('PASS_NOT_STARTED',
+          '레슨권 사용 기간 전입니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ') [레슨권 차감]을 해제하고 저장할 수 있습니다.');
+      end if;
+      if v_date > v_pass.end_date then
+        return public.fail_json('PASS_EXPIRED',
+          '레슨권 유효기간이 지났습니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ') [레슨권 차감]을 해제하고 저장해 주세요.');
+      end if;
+      if v_pass.remaining_count < v_duration then
+        return public.fail_json('PASS_INSUFFICIENT',
+          '잔여 횟수가 부족합니다. (남은 횟수 ' || v_pass.remaining_count || '회 · 필요 ' || v_duration || '회) [레슨권 차감]을 해제하고 저장할 수 있습니다.');
+      end if;
+    end if;
+  end if;
+
   begin
     foreach v_t in array v_times loop
-      insert into public.bookings(date, dow, pro_id, time, name, last4, booked_at, status)
-      values (v_date, public.dow_label(v_date), v_pro, v_t, v_name, v_last4, now(), '예약');
+      insert into public.bookings(date, dow, pro_id, time, name, last4, booked_at, status, pass_id, pass_deducted)
+      values (v_date, public.dow_label(v_date), v_pro, v_t, v_name, v_last4, now(), '예약',
+              v_pass_id,
+              case when v_pass_id is not null and v_t = v_times[1] then v_duration else 0 end);
     end loop;
+    if v_pass_id is not null then
+      update public.lesson_passes lp
+         set remaining_count = lp.remaining_count - v_duration, updated_at = now()
+       where lp.id = v_pass_id and lp.remaining_count >= v_duration
+       returning lp.remaining_count into v_pass_remaining;
+      if v_pass_remaining is null then
+        raise exception 'PASS_INSUFFICIENT' using errcode = 'P0001';
+      end if;
+    end if;
   exception when unique_violation then
     return public.fail_json('SLOT_TAKEN', '방금 예약이 들어왔습니다. 새로고침 후 다시 선택해 주세요.');
+  when sqlstate 'P0001' then
+    return public.fail_json('PASS_INSUFFICIENT', '잔여 횟수가 부족합니다. 새로고침 후 다시 시도해 주세요.');
   end;
 
   v_dow := public.dow_label(v_date);
@@ -1389,7 +1557,12 @@ begin
 
   return jsonb_build_object(
     'ok', true,
-    'message', v_name || '님 ' || public.short_date(v_date) || ' ' || v_times[1] || ' 대리 예약을 저장했습니다.' || v_reg_note,
+    'message', v_name || '님 ' || public.short_date(v_date) || ' ' || v_times[1] || ' 대리 예약을 저장했습니다.' || v_reg_note
+      || case when v_pass_id is not null then ' (레슨권 ' || v_duration || '회 차감 · 남은 ' || v_pass_remaining || '회)' else '' end,
+    'pass', case when v_pass_id is not null then jsonb_build_object(
+        'id', v_pass_id, 'total_count', v_pass.total_count, 'remaining_count', v_pass_remaining,
+        'start_date', to_char(v_pass.start_date, 'YYYY-MM-DD'), 'end_date', to_char(v_pass.end_date, 'YYYY-MM-DD')
+      ) else null end,
     'booked', jsonb_build_object(
       'pro', v_pro, 'proName', public.pro_name(v_pro), 'period', public.pro_period(v_pro),
       'date', v_date_s, 'dow', v_dow, 'dateLabel', public.short_date(v_date),
@@ -1408,6 +1581,7 @@ declare
   v_times text[]; v_names text[]; v_last4s text[];
   v_i int; v_n int; v_lo int; v_hi int; v_start text; v_last text; v_end text;
   v_same_day boolean; v_cnt int; v_name text; v_last4 text;
+  v_refund_row record; v_refund_total int := 0;
 begin
   if not public.admin_check_pin(p_pin) then
     return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
@@ -1457,6 +1631,24 @@ begin
   v_cnt := v_hi - v_lo + 1;
   v_same_day := (v_date_s = public.kr_today_key());
 
+  -- v11: 관리자 취소는 당일 취소여도 레슨권 차감분을 항상 복구합니다.
+  for v_refund_row in
+    select b.pass_id, sum(b.pass_deducted)::int as amt
+    from public.bookings b
+    where b.pro_id = v_pro and b.date = v_date
+      and b.time = any(v_times[v_lo:v_hi])
+      and b.last4 = v_last4
+      and public.name_key(b.name) = public.name_key(v_name)
+      and b.pass_id is not null and b.pass_deducted > 0
+    group by b.pass_id
+  loop
+    update public.lesson_passes lp
+       set remaining_count = least(lp.total_count, lp.remaining_count + v_refund_row.amt),
+           updated_at = now()
+     where lp.id = v_refund_row.pass_id;
+    if found then v_refund_total := v_refund_total + v_refund_row.amt; end if;
+  end loop;
+
   delete from public.bookings b
   where b.pro_id = v_pro and b.date = v_date
     and b.time = any(v_times[v_lo:v_hi])
@@ -1469,6 +1661,7 @@ begin
 
   return jsonb_build_object(
     'ok', true,
+    'passRefunded', v_refund_total,
     'message', case when v_same_day
       then '당일 취소로 처리되었습니다. 안내드린 대로 당일 취소는 ' || v_cnt || '회 차감됩니다.'
       else '예약이 취소되었습니다. 비워진 시간은 다른 회원이 예약할 수 있습니다.' end,
@@ -2269,6 +2462,260 @@ begin
   return jsonb_build_object('ok', true, 'updated_at', v_now, 'count', v_count);
 end $$;
 
+-- ── v11(2026-12-22): 회원 레슨권(레슨횟수 · 유효기간) RPC ─────────────────────
+--  상태: active(이용중) · expired(만료됨) · exhausted(횟수소진) · upcoming(시작전)
+create or replace function public.pass_status_of(p_start date, p_end date, p_remaining int, p_today date)
+returns text language sql immutable as $$
+  select case
+    when p_start is null or p_end is null then 'expired'
+    when p_today < p_start then 'upcoming'
+    when p_today > p_end then 'expired'
+    when coalesce(p_remaining, 0) <= 0 then 'exhausted'
+    else 'active' end
+$$;
+
+create or replace function public.pass_to_json(p public.lesson_passes, p_today date)
+returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object(
+    'id', p.id,
+    'name', p.name,
+    'phone4', p.phone4,
+    'start_date', to_char(p.start_date, 'YYYY-MM-DD'),
+    'end_date', to_char(p.end_date, 'YYYY-MM-DD'),
+    'total_count', p.total_count,
+    'remaining_count', p.remaining_count,
+    'memo', p.memo,
+    'status', public.pass_status_of(p.start_date, p.end_date, p.remaining_count, p_today),
+    'in_range', (p_today >= p.start_date and p_today <= p.end_date),
+    'created_at', p.created_at,
+    'updated_at', p.updated_at
+  )
+$$;
+
+-- 회원 1명의 레슨권 조회 — 이름 + 회원번호가 모두 맞는 그 회원 것만 돌려줍니다(다른 회원 정보 없음).
+-- 레슨권이 없으면 registered=false (유연형: 레슨권 없는 회원은 그대로 예약 가능).
+create or replace function public.get_member_pass(
+  p_name text, p_last4 text, p_date date default null
+)
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare
+  v_name text := public.norm_name(p_name);
+  v_last4 text := public.norm_last4(p_last4);
+  v_date date := coalesce(p_date, public.kr_today());
+  v_row public.lesson_passes%rowtype;
+begin
+  if v_name = '' or v_last4 !~ '^\d{4}$' then
+    return public.fail_json('INVALID_INPUT', '이름과 회원번호 4자리를 정확히 입력해 주세요.');
+  end if;
+  select lp.* into v_row
+  from public.lesson_passes lp
+  where lp.phone4 = v_last4
+    and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
+  limit 1;
+  if not found then
+    return jsonb_build_object('ok', true, 'registered', false, 'date', to_char(v_date, 'YYYY-MM-DD'));
+  end if;
+  return jsonb_build_object(
+    'ok', true,
+    'registered', true,
+    'date', to_char(v_date, 'YYYY-MM-DD'),
+    'pass', public.pass_to_json(v_row, v_date)
+  );
+end $$;
+
+-- 관리자: 레슨권 전체 목록 (PIN 확인)
+create or replace function public.admin_list_passes(p_pin text)
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare
+  v_today date := public.kr_today();
+  v_passes jsonb;
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
+  end if;
+  select coalesce(jsonb_agg(public.pass_to_json(lp, v_today) order by lp.id desc), '[]'::jsonb)
+    into v_passes
+  from public.lesson_passes lp;
+  return jsonb_build_object('ok', true, 'today', to_char(v_today, 'YYYY-MM-DD'), 'passes', v_passes);
+end $$;
+
+-- 관리자: 레슨권 등록(p_id null/0) · 수정(p_id > 0)
+--  v11.1: p_link_existing(기본 false) — true 면 유효기간 안의 '아직 레슨권과 연결되지 않은(pass_id is null)'
+--  기존 예약을 이 레슨권에 연결합니다(예약 묶음의 실제 타임 수만큼: 1타임=1회, 2타임=2회).
+--  연결된 합계(v_linked_deducted)를 남은 횟수에서 빼고(0 미만 없음), linked_bookings(연결된 예약 행 수)와
+--  linked_deducted(합계 횟수)를 돌려줍니다. 이미 pass_id 가 있는 예약은 제외해 두 번 차감되지 않으며,
+--  연결된 예약은 나중에 회원 사전 취소·관리자 취소 때 자동으로 복구됩니다.
+--  인자가 늘어났으므로 이전 9인자 버전은 먼저 지웁니다(기존 호출은 기본값으로 그대로 동작).
+drop function if exists public.admin_upsert_pass(text, bigint, text, text, date, date, integer, integer, text);
+create or replace function public.admin_upsert_pass(
+  p_pin text, p_id bigint, p_name text, p_phone4 text,
+  p_start_date date, p_end_date date,
+  p_total_count int, p_remaining_count int, p_memo text default '',
+  p_link_existing boolean default false
+)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_name text := public.norm_name(p_name);
+  v_phone4 text := public.norm_last4(p_phone4);
+  v_memo text := btrim(coalesce(p_memo, ''));
+  v_row public.lesson_passes%rowtype;
+  v_today date := public.kr_today();
+  v_remaining int := coalesce(p_remaining_count, p_total_count);
+  v_link boolean := coalesce(p_link_existing, false);
+  v_created boolean := false;
+  v_linked_rows int := 0;
+  v_linked_deducted int := 0;
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
+  end if;
+  if v_name = '' then return public.fail_json('INVALID_NAME', '회원 이름을 입력해 주세요.'); end if;
+  if char_length(v_name) > 20 then return public.fail_json('INVALID_NAME', '이름은 20자 이내로 입력해 주세요.'); end if;
+  if v_phone4 !~ '^\d{4}$' then return public.fail_json('INVALID_PHONE', '회원번호는 숫자 4자리로 입력해 주세요.'); end if;
+  if p_start_date is null or p_end_date is null then
+    return public.fail_json('INVALID_DATE', '시작일과 만료일을 입력해 주세요.');
+  end if;
+  if p_end_date < p_start_date then
+    return public.fail_json('INVALID_DATE', '만료일은 시작일보다 앞설 수 없습니다.');
+  end if;
+  if p_total_count is null or p_total_count < 0 then
+    return public.fail_json('INVALID_COUNT', '총 횟수는 0 이상으로 입력해 주세요.');
+  end if;
+  if v_remaining < 0 or v_remaining > p_total_count then
+    return public.fail_json('INVALID_COUNT', '남은 횟수는 0 ~ 총 횟수 사이로 입력해 주세요.');
+  end if;
+  if char_length(v_memo) > 200 then v_memo := left(v_memo, 200); end if;
+
+  if p_id is not null and p_id > 0 then
+    begin
+      update public.lesson_passes
+         set name = v_name, phone4 = v_phone4,
+             start_date = p_start_date, end_date = p_end_date,
+             total_count = p_total_count, remaining_count = v_remaining,
+             memo = v_memo, updated_at = now()
+       where id = p_id
+       returning * into v_row;
+    exception when unique_violation then
+      return public.fail_json('DUPLICATE', '같은 이름·회원번호의 레슨권이 이미 있습니다.');
+    end;
+    if not found then
+      return public.fail_json('NOT_FOUND', '레슨권을 찾지 못했습니다. 새로고침 후 다시 시도해 주세요.');
+    end if;
+  else
+    begin
+      insert into public.lesson_passes(name, phone4, start_date, end_date, total_count, remaining_count, memo)
+      values (v_name, v_phone4, p_start_date, p_end_date, p_total_count, v_remaining, v_memo)
+      returning * into v_row;
+    exception when unique_violation then
+      return public.fail_json('DUPLICATE', '같은 이름·회원번호의 레슨권이 이미 있습니다. 기존 레슨권을 수정해 주세요.');
+    end;
+    v_created := true;
+  end if;
+
+  -- v11.1: 유효기간 안의 기존 미연결 예약 자동 연결 (p_link_existing = true 일 때만)
+  if v_link then
+    with cand as (
+      select b.id, b.pro_id, b.date, b.time,
+             lag(b.time) over (partition by b.pro_id, b.date order by b.time) as prev_t
+      from public.bookings b
+      where b.last4 = v_phone4
+        and lower(public.name_key(b.name)) = lower(public.name_key(v_name))
+        and not public.is_admin_label(b.name)
+        and b.pass_id is null
+        and b.date between p_start_date and p_end_date
+    ),
+    grp as (
+      select c.*,
+        sum(case when c.prev_t is null or (c.time::time <> c.prev_t::time + interval '20 minutes') then 1 else 0 end)
+          over (partition by c.pro_id, c.date order by c.time) as gid
+      from cand c
+    ),
+    chain as (
+      select g.id,
+             row_number() over (partition by g.pro_id, g.date, g.gid order by g.time) as rn,
+             count(*) over (partition by g.pro_id, g.date, g.gid)::int as dur
+      from grp g
+    ),
+    upd as (
+      update public.bookings b
+         set pass_id = v_row.id,
+             pass_deducted = case when ch.rn = 1 then ch.dur else 0 end
+        from chain ch
+       where b.id = ch.id and b.pass_id is null
+      returning b.id, b.pass_deducted
+    )
+    select count(*)::int, coalesce(sum(upd.pass_deducted), 0)::int
+      into v_linked_rows, v_linked_deducted
+    from upd;
+
+    if v_linked_deducted > 0 then
+      update public.lesson_passes lp
+         set remaining_count = greatest(0, lp.remaining_count - v_linked_deducted),
+             updated_at = now()
+       where lp.id = v_row.id
+       returning * into v_row;
+    end if;
+  end if;
+
+  return jsonb_build_object('ok', true,
+    'message', v_name || ' 회원의 레슨권을 ' || case when v_created then '등록' else '수정' end || '했습니다.',
+    'linked_bookings', v_linked_rows,
+    'linked_deducted', v_linked_deducted,
+    'pass', public.pass_to_json(v_row, v_today));
+end $$;
+
+-- 관리자: 레슨권 남은 횟수 빠른 +1 / -1 조정 (0 ~ 총 횟수 로 제한)
+create or replace function public.admin_adjust_pass(p_pin text, p_id bigint, p_delta int)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_delta int := coalesce(p_delta, 0);
+  v_row public.lesson_passes%rowtype;
+  v_today date := public.kr_today();
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
+  end if;
+  if p_id is null or v_delta = 0 then
+    return public.fail_json('INVALID_INPUT', '조정할 레슨권과 횟수를 확인해 주세요.');
+  end if;
+  if abs(v_delta) > 1000 then
+    return public.fail_json('INVALID_INPUT', '한 번에 조정할 수 있는 횟수를 넘었습니다.');
+  end if;
+  update public.lesson_passes lp
+     set remaining_count = greatest(0, least(lp.total_count, lp.remaining_count + v_delta)),
+         updated_at = now()
+   where lp.id = p_id
+   returning * into v_row;
+  if not found then
+    return public.fail_json('NOT_FOUND', '레슨권을 찾지 못했습니다. 새로고침 후 다시 시도해 주세요.');
+  end if;
+  return jsonb_build_object('ok', true,
+    'message', v_row.name || ' 회원 남은 횟수 ' || v_row.remaining_count || '회 (총 ' || v_row.total_count || '회)',
+    'pass', public.pass_to_json(v_row, v_today));
+end $$;
+
+-- 관리자: 레슨권 삭제 (예약 행의 pass_id 는 on delete set null 로 남고, 기존 예약은 그대로)
+create or replace function public.admin_delete_pass(p_pin text, p_id bigint)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_name text;
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
+  end if;
+  if p_id is null then return public.fail_json('INVALID_INPUT', '삭제할 레슨권을 선택해 주세요.'); end if;
+  delete from public.lesson_passes lp where lp.id = p_id returning lp.name into v_name;
+  if not found then
+    return public.fail_json('NOT_FOUND', '레슨권을 찾지 못했습니다. 새로고침 후 다시 시도해 주세요.');
+  end if;
+  return jsonb_build_object('ok', true, 'message', coalesce(v_name, '') || ' 회원의 레슨권을 삭제했습니다.');
+end $$;
+
 -- ── 권한: 아래 RPC 만 anon 에게 실행 허용 ────────────────────────────────────
 revoke all on function public.member_week(text) from public;
 revoke all on function public.book_lesson(jsonb) from public;
@@ -2277,7 +2724,7 @@ revoke all on function public.reschedule_lesson(text, text, text, text) from pub
 revoke all on function public.get_my_bookings(jsonb) from public;
 revoke all on function public.admin_get_data(text, text) from public;
 revoke all on function public.admin_export_all(text) from public;
-revoke all on function public.admin_book_lesson(text, jsonb) from public;
+revoke all on function public.admin_book_lesson(text, jsonb, boolean) from public;
 revoke all on function public.admin_cancel_lesson(text, jsonb) from public;
 revoke all on function public.admin_add_block(text, jsonb) from public;
 revoke all on function public.admin_remove_block(text, jsonb) from public;
@@ -2291,6 +2738,11 @@ revoke all on function public.lesson_sync_feed(text, date) from public;
 revoke all on function public.lesson_rev() from public;
 revoke all on function public.get_gdr_status() from public;
 revoke all on function public.update_gdr_status(text, jsonb) from public;
+revoke all on function public.get_member_pass(text, text, date) from public;
+revoke all on function public.admin_list_passes(text) from public;
+revoke all on function public.admin_upsert_pass(text, bigint, text, text, date, date, integer, integer, text, boolean) from public;
+revoke all on function public.admin_adjust_pass(text, bigint, integer) from public;
+revoke all on function public.admin_delete_pass(text, bigint) from public;
 
 grant execute on function public.member_week(text) to anon, authenticated;
 grant execute on function public.book_lesson(jsonb) to anon, authenticated;
@@ -2299,7 +2751,7 @@ grant execute on function public.reschedule_lesson(text, text, text, text) to an
 grant execute on function public.get_my_bookings(jsonb) to anon, authenticated;
 grant execute on function public.admin_get_data(text, text) to anon, authenticated;
 grant execute on function public.admin_export_all(text) to anon, authenticated;
-grant execute on function public.admin_book_lesson(text, jsonb) to anon, authenticated;
+grant execute on function public.admin_book_lesson(text, jsonb, boolean) to anon, authenticated;
 grant execute on function public.admin_cancel_lesson(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_add_block(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_remove_block(text, jsonb) to anon, authenticated;
@@ -2313,3 +2765,8 @@ grant execute on function public.lesson_sync_feed(text, date) to anon, authentic
 grant execute on function public.lesson_rev() to anon, authenticated;
 grant execute on function public.get_gdr_status() to anon, authenticated;
 grant execute on function public.update_gdr_status(text, jsonb) to anon, authenticated;
+grant execute on function public.get_member_pass(text, text, date) to anon, authenticated;
+grant execute on function public.admin_list_passes(text) to anon, authenticated;
+grant execute on function public.admin_upsert_pass(text, bigint, text, text, date, date, integer, integer, text, boolean) to anon, authenticated;
+grant execute on function public.admin_adjust_pass(text, bigint, integer) to anon, authenticated;
+grant execute on function public.admin_delete_pass(text, bigint) to anon, authenticated;

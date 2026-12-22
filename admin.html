@@ -249,6 +249,50 @@
     .link-plain{border:1px solid var(--line);background:#fff;color:var(--ink-2);border-radius:9px;
       padding:6px 11px;font-size:12px;font-weight:800;}
 
+    /* ── 회원 레슨권 관리 (v11) ── */
+    .pass-search-row{position:relative;margin-bottom:8px;}
+    .pass-search-row input{width:100%;height:46px;border:1.5px solid var(--green-line);border-radius:12px;
+      padding:0 44px 0 13px;font-size:14px;font-weight:700;font-family:inherit;color:var(--ink);background:#fff;}
+    .pass-search-row input:focus{outline:none;border-color:var(--green);box-shadow:0 0 0 3px rgba(30,107,70,.14);}
+    .pass-search-row input::placeholder{color:#A6B0A8;font-weight:600;}
+    .pass-clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:34px;height:34px;
+      border:0;border-radius:50%;background:#EEF2EE;color:var(--ink-2);font-size:18px;font-weight:800;
+      line-height:1;display:grid;place-items:center;padding:0;}
+    .pass-clear:active{background:#DDE5DD;}
+    .pass-pills{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:9px;}
+    .pass-pill{border:1px solid var(--line);background:#fff;color:var(--ink-2);border-radius:999px;
+      padding:6px 10px;font-size:11.5px;font-weight:800;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;}
+    .pass-pill b{font-size:11.5px;font-weight:800;color:var(--muted);font-variant-numeric:tabular-nums;}
+    .pass-pill.is-on{background:var(--green);border-color:var(--green);color:#fff;}
+    .pass-pill.is-on b{color:#fff;}
+    .pass-card .pass-meta{font-size:12px;font-weight:700;color:var(--ink-2);margin-top:4px;font-variant-numeric:tabular-nums;}
+    .pass-card .pass-count{font-size:14.5px;font-weight:800;color:var(--green);margin-top:3px;letter-spacing:-.01em;font-variant-numeric:tabular-nums;}
+    .pass-card.is-off .pass-count{color:var(--ink-2);}
+    .pass-card .pass-memo{font-size:11.5px;color:var(--muted);font-weight:600;margin-top:3px;word-break:keep-all;}
+    .pass-actions{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap;}
+    .pass-btn{flex:1 1 0;min-width:50px;height:38px;border:1px solid var(--line);background:#fff;border-radius:10px;
+      font-size:12.5px;font-weight:800;color:var(--ink);padding:0 4px;}
+    .pass-btn.plus{color:var(--green);border-color:var(--green-line);background:var(--green-soft);}
+    .pass-btn.minus{color:var(--danger);border-color:#F0C9C5;background:#FFF6F5;}
+    .pass-btn.danger{color:var(--danger);}
+    .pass-btn:active{transform:translateY(1px);}
+    .pass-btn:disabled{opacity:.45;}
+    .ad-pass{margin:2px 0 4px;}
+    .ad-pass-card{border:1px solid var(--green-line);background:#F7FBF8;border-radius:12px;padding:10px 11px;
+      display:flex;flex-direction:column;gap:3px;}
+    .ad-pass-card.is-bad{border-color:#F2CDCA;background:var(--danger-soft);}
+    .ad-pass-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;font-weight:800;letter-spacing:-.01em;}
+    .ad-pass-line{font-size:11.5px;color:var(--ink-2);font-weight:700;font-variant-numeric:tabular-nums;}
+    .ad-pass-warn{font-size:12px;font-weight:800;color:#B3261E;line-height:1.45;word-break:keep-all;}
+    .ad-pass-check{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12.5px;font-weight:800;color:var(--ink);}
+    .ad-pass-check input{width:17px;height:17px;accent-color:var(--green);flex:none;margin:0;}
+    .ad-pass-check span{font-size:11px;color:var(--muted);font-weight:600;}
+    .pass-link-check{display:flex;align-items:flex-start;gap:8px;border:1px solid var(--line);background:#FAFBF9;
+      border-radius:11px;padding:10px 11px;margin:0 0 10px;font-size:12px;font-weight:800;color:var(--ink);
+      line-height:1.45;word-break:keep-all;cursor:pointer;}
+    .pass-link-check input{width:18px;height:18px;margin:1px 0 0;accent-color:var(--green);flex:none;}
+    .pass-link-check span small{display:block;font-size:11px;font-weight:600;color:var(--muted);margin-top:2px;}
+
     /* ── 프로 관리 ── */
     .pro-card-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;}
     .pro-card-head strong{font-size:14px;font-weight:800;letter-spacing:-.02em;}
@@ -565,22 +609,48 @@
 
     <section id="tabStats" hidden>
       <div class="sec-title"><h2>레슨횟수</h2><span id="statsTop"></span></div>
-      <nav class="cpro-tabs" id="statsProTabs" aria-label="담당 프로별 레슨횟수">
-        <button type="button" class="cpro-tab is-on" data-spro="all" aria-pressed="true">전체</button>
-        <button type="button" class="cpro-tab" data-spro="choi" aria-pressed="false">최서인 프로</button>
-        <button type="button" class="cpro-tab" data-spro="won" aria-pressed="false">이원 프로</button>
-      </nav>
-      <section class="week-card" aria-label="월 이동">
-        <button type="button" class="wk-arrow" id="statsPrevMonth" aria-label="이전 달">‹</button>
-        <div class="wk-center">
-          <strong id="statsMonthLabel">불러오는 중…</strong>
-          <span id="statsMonthSub">레슨 20분 = 1회 · 당일취소 포함</span>
+      <div class="seg" id="statsModeSeg" role="tablist" aria-label="레슨횟수 화면 전환">
+        <button type="button" class="seg-btn is-on" data-smode="passes" role="tab" aria-selected="true">회원 레슨권 관리</button>
+        <button type="button" class="seg-btn" data-smode="stats" role="tab" aria-selected="false">예약 현황 통계</button>
+      </div>
+
+      <div id="passesView">
+        <div class="box pass-tools">
+          <div class="pass-search-row">
+            <input id="passSearch" type="text" maxlength="30" placeholder="이름 또는 회원번호(4자리) 검색" autocomplete="off" aria-label="레슨권 회원 검색">
+            <button type="button" class="pass-clear" id="passSearchClear" aria-label="검색어 지우기" hidden>×</button>
+          </div>
+          <nav class="pass-pills" id="passStatusPills" aria-label="레슨권 상태 필터"></nav>
+          <button type="button" class="btn-primary" id="passAddBtn">+ 레슨권 등록</button>
         </div>
-        <button type="button" class="wk-arrow" id="statsNextMonth" aria-label="다음 달">›</button>
-      </section>
-      <div class="box" id="statsSummaryCard"></div>
-      <div class="sec-title"><h2>일별 레슨 횟수</h2><span id="statsDayCount"></span></div>
-      <div id="statsDays"></div>
+        <div class="sec-title"><h2>등록된 레슨권</h2><span id="passCount"></span></div>
+        <div id="passList"></div>
+        <div class="help-box" aria-label="회원 레슨권 안내" style="margin-top:12px">
+          <p class="help-box-title"><i>💡</i>회원 레슨권 안내</p>
+          <div class="help-item"><span class="help-key">자동 차감</span><span class="help-desc">레슨권이 등록된 회원(이름 + 회원번호 4자리)이 예약하면 <b>1타임 -1회 · 2타임 -2회</b> 자동 차감됩니다. 등록되지 않은 회원은 기존처럼 그대로 예약됩니다.</span></div>
+          <div class="help-item"><span class="help-key">취소·변경</span><span class="help-desc">회원 <b>사전 취소</b>(전날까지)와 <b>관리자 취소</b>는 차감분을 복구합니다. 회원 <b>당일 취소</b>는 차감이 유지됩니다. 관리자 <b>시간 변경</b>은 횟수 변화가 없습니다.</span></div>
+          <div class="help-item"><span class="help-key gray">유효기간</span><span class="help-desc">유효기간 밖(시작 전·만료)이거나 남은 횟수가 부족하면 회원 예약이 막힙니다. 빠른 보정은 카드의 <b>+1/-1</b> 버튼을 쓰세요.</span></div>
+        </div>
+      </div>
+
+      <div id="statsView" hidden>
+        <nav class="cpro-tabs" id="statsProTabs" aria-label="담당 프로별 레슨횟수">
+          <button type="button" class="cpro-tab is-on" data-spro="all" aria-pressed="true">전체</button>
+          <button type="button" class="cpro-tab" data-spro="choi" aria-pressed="false">최서인 프로</button>
+          <button type="button" class="cpro-tab" data-spro="won" aria-pressed="false">이원 프로</button>
+        </nav>
+        <section class="week-card" aria-label="월 이동">
+          <button type="button" class="wk-arrow" id="statsPrevMonth" aria-label="이전 달">‹</button>
+          <div class="wk-center">
+            <strong id="statsMonthLabel">불러오는 중…</strong>
+            <span id="statsMonthSub">레슨 20분 = 1회 · 당일취소 포함</span>
+          </div>
+          <button type="button" class="wk-arrow" id="statsNextMonth" aria-label="다음 달">›</button>
+        </section>
+        <div class="box" id="statsSummaryCard"></div>
+        <div class="sec-title"><h2>일별 레슨 횟수</h2><span id="statsDayCount"></span></div>
+        <div id="statsDays"></div>
+      </div>
     </section>
 
     <section id="tabCancels" hidden>
@@ -639,13 +709,18 @@
     <div id="gdrBody"></div>
   </section>
 
+  <section class="sheet" id="passSheet" role="dialog" aria-modal="true" aria-labelledby="passTitle">
+    <div class="sheet-grip"></div>
+    <div id="passBody"></div>
+  </section>
+
   <div class="confirm" id="confirmBox" role="alertdialog" aria-modal="true">
     <div class="confirm-card" id="confirmCard"></div>
   </div>
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261222c"></script>
+  <script src="app-core.js?v=20261222d"></script>
   <script>
   (function () {
     'use strict';
@@ -658,6 +733,10 @@
       pin: '', data: null, pro: null, dayIndex: 0, tab: 'timetable',
       loading: false, error: '', cancelFilter: 'all', cancelPro: 'all', slot: null, sheetUrl: '',
       statsPro: 'all', statsMonth: '',   // 레슨횟수 탭: 프로 필터 · 선택한 달(YYYY-MM, 비우면 이번 달)
+      statsMode: 'passes',        // 레슨횟수 탭 상단 전환: 'passes' = 회원 레슨권 관리 / 'stats' = 예약 현황 통계
+      passSearch: '', passStatus: 'all',   // 회원 레슨권 관리: 검색어 · 상태 필터(전체/이용중/만료됨/횟수소진/시작전)
+      passEditId: null, passRemainTouched: false,   // 레슨권 등록/수정 시트 상태
+      adPass: null, adDeduct: true, adPassSeq: 0,   // 대리 예약 시트: 회원 레슨권 조회 결과 · 차감 체크
       blockMode: 'block',         // 'block' = 차단 추가 / 'open' = 정기휴무 임시 오픈 / 'closure' = 휴장일 설정
       closureRepeat: 'once',      // 휴장일 설정: 'once' = 한번만 / 'monthly' = 매월 날짜 / 'monthly_weekday' = 매월 요일
       proEditId: '',              // 프로 관리: 수정 중인 프로 id (빈 값 = 새 프로)
@@ -1085,7 +1164,7 @@
       renderTimetablePart();
       renderBlocks();
       renderClosures();
-      renderStats();
+      renderTabStats();
       renderCancels();
       renderPros();
     }
@@ -1102,7 +1181,7 @@
       if (!state.data) return;
       renderTimetablePart();
       if (state.tab === 'blocks') { renderBlocks(); renderClosures(); }
-      else if (state.tab === 'stats') renderStats();
+      else if (state.tab === 'stats') renderTabStats();
       else if (state.tab === 'cancels') renderCancels();
       else if (state.tab === 'pros') renderPros();
     }
@@ -1806,6 +1885,360 @@
       $('statsDays').innerHTML = html;
     }
 
+    /* ────────────────────────── 회원 레슨권 관리 (v11) ────────────────────────── */
+    var PASS_STATUS_LABEL = { active: '이용중', expired: '만료됨', exhausted: '횟수소진', upcoming: '시작전' };
+    var PASS_STATUS_ORDER = ['all', 'active', 'expired', 'exhausted', 'upcoming'];
+    var PASS_STATUS_PILL = { all: '전체', active: '이용중', expired: '만료됨', exhausted: '횟수소진', upcoming: '시작전' };
+
+    function fmtDotDate(d) { return String(d == null ? '' : d).replace(/-/g, '.'); }
+    function passStatusOf(p) { return (p && p.status) || 'active'; }
+
+    function passStatusTag(p) {
+      var st = passStatusOf(p);
+      var cls = (st === 'expired' || st === 'exhausted') ? ' today' : (st === 'upcoming' ? ' dark' : '');
+      return '<span class="tag' + cls + '">' + esc(PASS_STATUS_LABEL[st] || st) + '</span>';
+    }
+
+    function passListAll() {
+      return (state.data && state.data.passes) ? state.data.passes : [];
+    }
+
+    /* 검색어(이름·회원번호 4자리)만 적용한 목록 — 상태 필터는 그 다음에 적용됩니다 */
+    function passSearchFiltered() {
+      var q = String(state.passSearch || '').replace(/\s+/g, '').toLowerCase();
+      var all = passListAll();
+      if (!q) return all.slice();
+      return all.filter(function (p) {
+        var nm = String(p.name || '').replace(/\s+/g, '').toLowerCase();
+        var ph = String(p.phone4 || '');
+        return nm.indexOf(q) >= 0 || ph.indexOf(q) >= 0;
+      });
+    }
+
+    function passCard(p) {
+      var st = passStatusOf(p);
+      var off = (st === 'expired' || st === 'exhausted');
+      var id = esc(p.id);
+      var total = num(p.total_count), remain = num(p.remaining_count);
+      return '<div class="card pass-card' + (off ? ' is-off' : '') + '" data-pass-card="' + id + '">'
+        + '<div class="card-top">'
+        + '<strong>' + esc(p.name) + '</strong>'
+        + '<span class="tag dark">회원번호 ' + esc(p.phone4) + '</span>'
+        + passStatusTag(p)
+        + '</div>'
+        + '<div class="pass-meta">유효기간 ' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date)) + '</div>'
+        + '<div class="pass-count">' + total + '회 중 ' + remain + '회 남음</div>'
+        + (p.memo ? '<div class="pass-memo">' + esc(p.memo) + '</div>' : '')
+        + '<div class="pass-actions">'
+        + '<button type="button" class="pass-btn plus" data-pass-adj="1" data-pass-id="' + id + '" aria-label="' + esc(p.name) + ' 남은 횟수 1회 추가">+1</button>'
+        + '<button type="button" class="pass-btn minus" data-pass-adj="-1" data-pass-id="' + id + '" aria-label="' + esc(p.name) + ' 남은 횟수 1회 빼기">-1</button>'
+        + '<button type="button" class="pass-btn" data-pass-edit="' + id + '">수정</button>'
+        + '<button type="button" class="pass-btn danger" data-pass-del="' + id + '">삭제</button>'
+        + '</div></div>';
+    }
+
+    function renderPassPills(searchList) {
+      var el = $('passStatusPills');
+      if (!el) return;
+      var counts = { all: searchList.length, active: 0, expired: 0, exhausted: 0, upcoming: 0 };
+      for (var i = 0; i < searchList.length; i++) {
+        var st = passStatusOf(searchList[i]);
+        if (counts[st] === undefined) counts[st] = 0;
+        counts[st]++;
+      }
+      var cur = state.passStatus || 'all';
+      if (counts[cur] === undefined) cur = 'all';
+      var html = '';
+      for (var k = 0; k < PASS_STATUS_ORDER.length; k++) {
+        var key = PASS_STATUS_ORDER[k];
+        var on = key === cur;
+        html += '<button type="button" class="pass-pill' + (on ? ' is-on' : '') + '" data-pstatus="' + key + '"'
+          + ' aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(PASS_STATUS_PILL[key])
+          + ' <b>' + num(counts[key]) + '</b></button>';
+      }
+      el.innerHTML = html;
+    }
+
+    function renderPasses() {
+      if (!state.data) return;
+      var searched = passSearchFiltered();
+      var cur = state.passStatus || 'all';
+      if (PASS_STATUS_ORDER.indexOf(cur) < 0) cur = state.passStatus = 'all';
+      renderPassPills(searched);
+      var list = cur === 'all' ? searched : searched.filter(function (p) { return passStatusOf(p) === cur; });
+
+      var totalAll = passListAll().length;
+      $('statsTop').textContent = '등록 ' + totalAll + '명';
+      $('passCount').textContent = list.length === totalAll
+        ? (list.length ? list.length + '장' : '없음')
+        : list.length + '장 / 전체 ' + totalAll + '장';
+
+      var q = String(state.passSearch || '').trim();
+      var emptyHtml;
+      if (!totalAll) {
+        emptyHtml = '<div class="empty"><b>등록된 레슨권이 없습니다</b>위 [+ 레슨권 등록]으로 회원의 레슨권(유효기간·횟수)을 등록하세요.<br>등록되지 않은 회원은 기존처럼 그대로 예약됩니다.</div>';
+      } else {
+        emptyHtml = '<div class="empty"><b>조건에 맞는 레슨권이 없습니다</b>'
+          + (q ? '검색어 “' + esc(q) + '”' : '')
+          + (cur !== 'all' ? ' · 상태 “' + esc(PASS_STATUS_PILL[cur]) + '”' : '')
+          + ' — 다른 이름·회원번호를 입력하거나 필터를 바꿔 보세요.</div>';
+      }
+      $('passList').innerHTML = list.length ? list.map(passCard).join('') : emptyHtml;
+    }
+
+    function renderTabStats() {
+      if (state.statsMode === 'stats') renderStats();
+      else renderPasses();
+    }
+
+    function setStatsMode(mode) {
+      state.statsMode = mode === 'stats' ? 'stats' : 'passes';
+      var btns = $('statsModeSeg').getElementsByTagName('button');
+      for (var i = 0; i < btns.length; i++) {
+        var on = btns[i].getAttribute('data-smode') === state.statsMode;
+        btns[i].className = 'seg-btn' + (on ? ' is-on' : '');
+        btns[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+      $('statsView').hidden = state.statsMode !== 'stats';
+      $('passesView').hidden = state.statsMode !== 'passes';
+      if (state.statsMode === 'stats') renderStats();
+      else renderPasses();
+    }
+
+    function setPassSearch(v) {
+      state.passSearch = String(v == null ? '' : v);
+      var clear = $('passSearchClear');
+      if (clear) clear.hidden = !state.passSearch;
+      renderPasses();
+    }
+
+    function refreshPasses() {
+      if (!HAS_SERVER) return;
+      LessonCore.Backend.adminListPasses(state.pin).then(function (res) {
+        if (!res || !res.ok) {
+          if (res && res.code === 'UNAUTHORIZED') lockApp('다시 로그인해 주세요.');
+          return;
+        }
+        if (state.data) state.data.passes = res.passes || [];
+        if (state.tab === 'stats' && state.statsMode === 'passes') renderPasses();
+      }).catch(function () {});
+    }
+
+    function findPassById(id) {
+      var all = passListAll();
+      for (var i = 0; i < all.length; i++) if (String(all[i].id) === String(id)) return all[i];
+      return null;
+    }
+
+    function addDaysStr(dateStr, n) {
+      var p = String(dateStr || '').split('-');
+      if (p.length !== 3) return dateStr;
+      var d = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + num(n)));
+      var m = d.getUTCMonth() + 1, dd = d.getUTCDate();
+      return d.getUTCFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd;
+    }
+
+    function openPassForm(pass) {
+      state.passEditId = pass ? pass.id : null;
+      state.passRemainTouched = false;
+      var today = (state.data && state.data.today) || '';
+      var p = pass || {
+        name: '', phone4: '',
+        start_date: today || '',
+        end_date: today ? addDaysStr(today, 89) : '',
+        total_count: 20, remaining_count: 20, memo: ''
+      };
+      $('passBody').innerHTML = ''
+        + '<p class="sheet-kicker">회원 레슨권</p>'
+        + '<h2 class="sheet-title" id="passTitle">' + (pass ? '레슨권 수정' : '레슨권 등록') + '</h2>'
+        + '<div class="field"><label for="passName">회원 이름</label>'
+        + '<input id="passName" type="text" maxlength="20" placeholder="예: 김지훈" autocomplete="off" value="' + esc(p.name || '') + '"></div>'
+        + '<div class="field"><label for="passPhone4">회원번호 (숫자 4자리)</label>'
+        + '<input id="passPhone4" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="예: 6671" autocomplete="off" value="' + esc(p.phone4 || '') + '"></div>'
+        + '<div class="field-row">'
+        + '<div class="field"><label for="passStart">시작일</label><input id="passStart" type="date" value="' + esc(p.start_date || '') + '"></div>'
+        + '<div class="field"><label for="passEnd">만료일</label><input id="passEnd" type="date" value="' + esc(p.end_date || '') + '"></div>'
+        + '</div>'
+        + '<div class="field-row">'
+        + '<div class="field"><label for="passTotal">총 횟수</label><input id="passTotal" type="number" inputmode="numeric" min="0" step="1" value="' + esc(p.total_count) + '"></div>'
+        + '<div class="field"><label for="passRemain">남은 횟수</label><input id="passRemain" type="number" inputmode="numeric" min="0" step="1" value="' + esc(p.remaining_count) + '"></div>'
+        + '</div>'
+        + '<p class="hint" id="passRemainHint" style="margin:-2px 0 9px;font-size:11px;color:var(--muted);font-weight:600">'
+        + (pass ? '남은 횟수는 0 ~ 총 횟수 사이에서 고칠 수 있습니다.' : '새 레슨권은 남은 횟수가 총 횟수와 같게 자동으로 채워집니다.') + '</p>'
+        + '<div class="field"><label for="passMemo">메모 (선택)</label>'
+        + '<input id="passMemo" type="text" maxlength="100" placeholder="예: 10회권 + 보너스 10회" autocomplete="off" value="' + esc(p.memo || '') + '"></div>'
+        + '<label class="pass-link-check" for="passLinkExisting">'
+        + '<input type="checkbox" id="passLinkExisting">'
+        + '<span>유효기간 내 기존 예약 자동 반영 (미연결 예약 자동 차감·취소 복구 연결)'
+        + '<small>이미 레슨권으로 차감된 예약은 제외됩니다. 기본은 꺼짐 — 직접 차감한 경우 이중 차감을 막기 위해 필요할 때만 체크하세요.</small></span></label>'
+        + '<button type="button" class="btn-primary" id="passSave">' + (pass ? '레슨권 수정 저장' : '레슨권 등록') + '</button>'
+        + '<button type="button" class="btn-ghost" id="passCancel" style="margin-top:8px">닫기</button>';
+      openSheet('passSheet');
+      $('passCancel').addEventListener('click', closeSheets);
+      $('passSave').addEventListener('click', savePass);
+      var totalEl = $('passTotal'), remainEl = $('passRemain');
+      if (totalEl) totalEl.addEventListener('input', function () {
+        if (state.passEditId || state.passRemainTouched) return;
+        if (remainEl) remainEl.value = totalEl.value;
+      });
+      if (remainEl) remainEl.addEventListener('input', function () { state.passRemainTouched = true; });
+      setTimeout(function () { var el = $('passName'); if (el && !pass) el.focus(); }, 240);
+    }
+
+    function savePass() {
+      var id = state.passEditId || null;
+      var name = ($('passName').value || '').replace(/\s+/g, ' ').trim();
+      var phoneRaw = digits($('passPhone4').value);
+      var phone4 = phoneRaw.slice(-4);
+      var start = $('passStart').value || '';
+      var end = $('passEnd').value || '';
+      var total = Number($('passTotal').value);
+      var remain = Number($('passRemain').value);
+      var memo = ($('passMemo').value || '').trim();
+      var linkExisting = !!($('passLinkExisting') && $('passLinkExisting').checked);
+      if (!name) { toast('회원 이름을 입력해 주세요.'); return; }
+      if (phoneRaw.length !== 4) { toast('회원번호는 숫자 4자리로 입력해 주세요.'); return; }
+      if (!start || !end) { toast('시작일과 만료일을 입력해 주세요.'); return; }
+      if (end < start) { toast('만료일은 시작일보다 앞설 수 없습니다.'); return; }
+      if (!isFinite(total) || total < 0 || Math.floor(total) !== total) { toast('총 횟수는 0 이상의 정수로 입력해 주세요.'); return; }
+      if (!isFinite(remain) || remain < 0 || remain > total) { toast('남은 횟수는 0 ~ 총 횟수 사이로 입력해 주세요.'); return; }
+      var btn = $('passSave');
+      if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
+      var payload = { id: id, name: name, phone4: phone4, start_date: start, end_date: end, total_count: total, remaining_count: remain, memo: memo, link_existing: linkExisting };
+      callServer('adminUpsertPass', [state.pin, payload], function (res) {
+        if (btn) { btn.disabled = false; btn.textContent = id ? '레슨권 수정 저장' : '레슨권 등록'; }
+        if (!res || !res.ok) {
+          if (res && res.code === 'UNAUTHORIZED') { lockApp('다시 로그인해 주세요.'); return; }
+          toast((res && res.message) || '레슨권을 저장하지 못했습니다.');
+          return;
+        }
+        var okMsg = res.message || '레슨권을 저장했습니다.';
+        if (num(res.linked_bookings) > 0) {
+          okMsg += ' · 기존 예약 ' + num(res.linked_bookings) + '건(' + num(res.linked_deducted) + '회) 자동 차감 반영됨';
+        } else if (linkExisting) {
+          okMsg += ' · 유효기간 내 미연결 예약 없음';
+        }
+        toast(okMsg);
+        closeSheets();
+        refreshPasses();
+      }, function (err) {
+        if (btn) { btn.disabled = false; btn.textContent = id ? '레슨권 수정 저장' : '레슨권 등록'; }
+        toast('통신 오류: ' + ((err && err.message) || err));
+      });
+    }
+
+    function adjustPass(id, delta) {
+      callServer('adminAdjustPass', [state.pin, id, delta], function (res) {
+        if (!res || !res.ok) {
+          if (res && res.code === 'UNAUTHORIZED') { lockApp('다시 로그인해 주세요.'); return; }
+          toast((res && res.message) || '횟수를 조정하지 못했습니다.');
+          return;
+        }
+        toast(res.message || '횟수를 조정했습니다.');
+        refreshPasses();
+      });
+    }
+
+    function deletePassConfirm(id) {
+      var p = findPassById(id);
+      if (!p) return;
+      confirmDialog({
+        title: '레슨권을 삭제할까요?',
+        body: '<b>' + esc(p.name) + ' · 회원번호 ' + esc(p.phone4) + '</b><br>'
+          + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date)) + ' · ' + num(p.total_count) + '회 중 ' + num(p.remaining_count) + '회 남음',
+        warning: '삭제하면 이 회원은 레슨권 없이 그대로 예약되며, 자동 차감되지 않습니다. 기존 예약은 유지됩니다.',
+        okLabel: '삭제',
+        noLabel: '그만두기',
+        danger: true,
+        onOk: function () {
+          callServer('adminDeletePass', [state.pin, id], function (res) {
+            if (!res || !res.ok) {
+              if (res && res.code === 'UNAUTHORIZED') { lockApp('다시 로그인해 주세요.'); return; }
+              toast((res && res.message) || '레슨권을 삭제하지 못했습니다.');
+              return;
+            }
+            toast(res.message || '레슨권을 삭제했습니다.');
+            refreshPasses();
+          });
+        }
+      });
+    }
+
+    /* 대리 예약 시트 — 회원 이름·회원번호를 입력하면 레슨권을 조회해 표시하고
+       [레슨권 차감] 체크(기본 켜짐)를 payload.deductPass 로 보냅니다. */
+    function resetAdPass() {
+      state.adPass = null; state.adDeduct = true; state.adPassDate = '';
+      state.adPassSeq++;
+      var box = $('adPassBox');
+      if (box) { box.hidden = true; box.innerHTML = ''; }
+    }
+
+    function lookupAdPass(date, seq) {
+      var box = $('adPassBox');
+      if (!box) return;
+      var name = ($('adName') ? ($('adName').value || '').replace(/\s+/g, ' ').trim() : '');
+      var raw4 = $('adLast4') ? digits($('adLast4').value) : '';
+      if (!name || raw4.length !== 4) {
+        state.adPass = null;
+        box.hidden = true; box.innerHTML = '';
+        return;
+      }
+      if (!HAS_SERVER || !LessonCore.Backend.getMemberPass) return;
+      LessonCore.Backend.getMemberPass(name, raw4, date).then(function (res) {
+        if (seq !== state.adPassSeq) return;
+        var b2 = $('adPassBox');
+        if (!b2) return;
+        state.adPass = (res && res.ok && res.registered) ? res : null;
+        state.adPassDate = date;
+        renderAdPassBox();
+      }, function () {});
+    }
+
+    function renderAdPassBox() {
+      var box = $('adPassBox');
+      if (!box) return;
+      var res = state.adPass;
+      if (!res || !res.pass) { box.hidden = true; box.innerHTML = ''; return; }
+      var p = res.pass;
+      var dur = (state.slot && Number(state.slot.duration) === 2) ? 2 : 1;
+      var remain = num(p.remaining_count), total = num(p.total_count);
+      var after = Math.max(0, remain - dur);
+      var lessonDate = state.adPassDate || '';
+      var warn = '';
+      if (lessonDate && p.start_date && lessonDate < p.start_date) warn = '레슨권 사용 기간 전입니다. (' + fmtDotDate(p.start_date) + ' ~ ' + fmtDotDate(p.end_date) + ')';
+      else if (lessonDate && p.end_date && lessonDate > p.end_date) warn = '레슨권 유효기간이 지났습니다. (' + fmtDotDate(p.start_date) + ' ~ ' + fmtDotDate(p.end_date) + ')';
+      else if (remain < dur) warn = '잔여 횟수 부족 — 남은 ' + remain + '회 · ' + dur + '타임은 ' + dur + '회 필요';
+      var deduct = state.adDeduct !== false;
+      var bad = !!(warn && deduct);
+      box.hidden = false;
+      box.innerHTML = '<div class="ad-pass-card' + (bad ? ' is-bad' : '') + '">'
+        + '<div class="ad-pass-head">' + passStatusTag(p)
+        + '<span>' + total + '회 중 ' + remain + '회 남음' + (deduct ? ' → 차감 후 ' + after + '회' : '') + '</span></div>'
+        + '<div class="ad-pass-line">유효기간 ' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date))
+        + (p.memo ? ' · ' + esc(p.memo) : '') + '</div>'
+        + (warn && deduct ? '<div class="ad-pass-warn">' + esc(warn) + '</div>' : '')
+        + '<label class="ad-pass-check"><input type="checkbox" id="adPassDeduct"' + (deduct ? ' checked' : '') + '>'
+        + ' 레슨권 차감 <span>(해제하면 차감 없이 대리 예약)</span></label>'
+        + '</div>';
+      var cb = $('adPassDeduct');
+      if (cb) cb.addEventListener('change', function () {
+        state.adDeduct = !!cb.checked;
+        renderAdPassBox();
+      });
+    }
+
+    function wireAdPass(date) {
+      var nm = $('adName'), l4 = $('adLast4');
+      if (!nm || !l4) return;
+      var timer = null;
+      function kick() {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(function () { lookupAdPass(date, state.adPassSeq); }, 220);
+      }
+      nm.addEventListener('input', kick);
+      l4.addEventListener('input', kick);
+    }
+
     /* ────────────────────────── 프로 관리 ────────────────────────── */
     function blockSummaryText(blocks) {
       if (!blocks || !blocks.length) return '없음';
@@ -2209,7 +2642,7 @@
       $('tabBtnCancels').className = 'tabbar-btn' + (tab === 'cancels' ? ' is-on' : '');
       $('tabBtnPros').className = 'tabbar-btn' + (tab === 'pros' ? ' is-on' : '');
       if (tab === 'blocks') { renderBlocks(); setBlockMode(state.blockMode); }
-      if (tab === 'stats') renderStats();
+      if (tab === 'stats') renderTabStats();
       if (tab === 'cancels') renderCancels();
       if (tab === 'pros') renderPros();
     }
@@ -2237,6 +2670,7 @@
       var twoAllowed = !!(next && next.s === 'open' && next.t === addMin(t, SLOT));
       state.slot = { t: t, duration: 1 };
       var p = proOf(state.pro);
+      resetAdPass();
 
       $('slotBody').innerHTML = ''
         + '<p class="sheet-kicker">빈 칸 · ' + esc(p.period) + ' ' + esc(p.name) + ' 프로</p>'
@@ -2248,6 +2682,7 @@
         + '<input id="adName" type="text" maxlength="20" placeholder="예: 김지훈" autocomplete="off"></div>'
         + '<div class="field"><label for="adLast4">회원번호 (모르면 비움 → 0000)</label>'
         + '<input id="adLast4" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="0000" autocomplete="off"></div>'
+        + '<div id="adPassBox" class="ad-pass" hidden></div>'
         + '<div class="seg" id="adSeg">'
         + '<button type="button" class="seg-btn is-on" data-adur="1">1타임 <span>20분</span></button>'
         + '<button type="button" class="seg-btn" data-adur="2"' + (twoAllowed ? '' : ' disabled')
@@ -2267,6 +2702,7 @@
 
       openSheet('slotSheet');
       wireSlotSheet(twoAllowed);
+      wireAdPass(meta.date);
     }
 
     function wireSlotSheet(twoAllowed) {
@@ -2278,6 +2714,7 @@
         for (var i = 0; i < btns.length; i++) {
           btns[i].className = 'seg-btn' + (Number(btns[i].getAttribute('data-adur')) === state.slot.duration ? ' is-on' : '');
         }
+        renderAdPassBox();
       });
       if ($('adBook')) $('adBook').addEventListener('click', submitProxyBooking);
       if ($('adBlock')) $('adBlock').addEventListener('click', submitBlockFromSlot);
@@ -2291,6 +2728,7 @@
       if (!meta) return;
       var p = proOf(state.pro);
       state.slot = { t: t, duration: 1 };
+      resetAdPass();
       $('slotBody').innerHTML = ''
         + '<p class="sheet-kicker">정기휴무 칸 · ' + esc(p.period) + ' ' + esc(p.name) + ' 프로</p>'
         + '<h2 class="sheet-title" id="slotTitle">' + esc(meta.dateLabel) + ' (' + esc(meta.dow) + ') ' + esc(t) + '</h2>'
@@ -2308,6 +2746,7 @@
         + '<input id="adName" type="text" maxlength="20" placeholder="예: 김지훈" autocomplete="off"></div>'
         + '<div class="field"><label for="adLast4">회원번호 (모르면 비움 → 0000)</label>'
         + '<input id="adLast4" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="0000" autocomplete="off"></div>'
+        + '<div id="adPassBox" class="ad-pass" hidden></div>'
         + '<button type="button" class="btn-primary" id="adBook">대리 예약 저장</button>'
         + '</div>'
         + '<button type="button" class="btn-ghost" id="adClose" style="margin-top:10px">닫기</button>';
@@ -2316,6 +2755,7 @@
       $('adOpenDay').addEventListener('click', function () { submitOpenFromSlot(true); });
       $('adBook').addEventListener('click', submitProxyBooking);
       $('adClose').addEventListener('click', closeSheets);
+      wireAdPass(meta.date);
       setTimeout(function () { var el = $('adName'); if (el) el.focus(); }, 240);
     }
 
@@ -2349,6 +2789,16 @@
       if (!name) { toast('회원 이름을 입력해 주세요.'); return; }
       if (raw4 && raw4.length !== 4) { toast('회원번호를 숫자 4자리로 입력하거나 비워 주세요.'); return; }
 
+      var deduct = state.adDeduct !== false;
+      if (state.adPass && state.adPass.pass && deduct) {
+        var ap = state.adPass.pass, adur = state.slot.duration === 2 ? 2 : 1;
+        var perr = '';
+        if (meta.date < ap.start_date) perr = '레슨권 사용 기간 전입니다. (' + fmtDotDate(ap.start_date) + ' ~ ' + fmtDotDate(ap.end_date) + ')';
+        else if (meta.date > ap.end_date) perr = '레슨권 유효기간이 지났습니다. (' + fmtDotDate(ap.start_date) + ' ~ ' + fmtDotDate(ap.end_date) + ')';
+        else if (num(ap.remaining_count) < adur) perr = '잔여 횟수가 부족합니다. (남은 ' + num(ap.remaining_count) + '회 · 필요 ' + adur + '회)';
+        if (perr) { toast(perr + ' — [레슨권 차감]을 해제하거나 레슨권을 수정해 주세요.'); return; }
+      }
+
       var btn = $('adBook');
       btn.disabled = true;
       btn.textContent = '저장 중…';
@@ -2358,7 +2808,8 @@
         time: state.slot.t,
         duration: state.slot.duration,
         name: name,
-        last4: raw4
+        last4: raw4,
+        deductPass: deduct
       };
       callServer('adminBookLesson', [state.pin, payload], function (res) {
         btn.disabled = false;
@@ -2698,14 +3149,19 @@
       $('slotSheet').classList.remove('is-on');
       $('proSheet').classList.remove('is-on');
       $('gdrSheet').classList.remove('is-on');
+      $('passSheet').classList.remove('is-on');
       stopGdrTimer();
       document.body.style.overflow = '';
       $('slotBody').innerHTML = '';   // 닫힌 시트의 버튼이 뒤에 남지 않게
       $('proBody').innerHTML = '';
       $('gdrBody').innerHTML = '';
+      $('passBody').innerHTML = '';
       state.slot = null;
       state.rs = null;
       state.proEditId = '';
+      state.passEditId = null;
+      state.adPass = null;
+      state.adPassSeq++;
     }
 
     /* ────────────────────────── GDR 타석 현황 ──────────────────────────
@@ -2943,6 +3399,18 @@
           isOpen ? '임시 오픈' : '예약불가', r.reason || '', r.createdAt || ''
         ] });
       }
+      var passes = (raw && raw.passes) || [];
+      for (i = 0; i < passes.length; i++) {
+        r = passes[i];
+        var pst = r.status || 'active';
+        var pstLabel = pst === 'expired' ? '만료됨' : pst === 'exhausted' ? '횟수소진' : pst === 'upcoming' ? '시작전' : '이용중';
+        rows.push({ date: r.start_date || '', t: '99', ord: 4, cells: [
+          '레슨권', (r.start_date || '') + ' ~ ' + (r.end_date || ''), '', '',
+          r.name || '', r.phone4 || '',
+          pstLabel + ' (' + num(r.total_count) + '회 중 ' + num(r.remaining_count) + '회 남음)',
+          r.memo || '', r.updated_at || ''
+        ] });
+      }
       for (i = 0; i < closures.length; i++) {
         r = closures[i];
         var clTitle, clRepeatLabel;
@@ -3146,6 +3614,40 @@
         renderStats();
       });
 
+      if ($('statsModeSeg')) {
+        $('statsModeSeg').addEventListener('click', function (e) {
+          var btn = closest(e.target, '[data-smode]');
+          if (btn) setStatsMode(btn.getAttribute('data-smode'));
+        });
+      }
+      if ($('passSearch')) {
+        $('passSearch').addEventListener('input', function () { setPassSearch($('passSearch').value); });
+        $('passSearchClear').addEventListener('click', function () {
+          $('passSearch').value = '';
+          setPassSearch('');
+          $('passSearch').focus();
+        });
+      }
+      if ($('passStatusPills')) {
+        $('passStatusPills').addEventListener('click', function (e) {
+          var btn = closest(e.target, '[data-pstatus]');
+          if (!btn) return;
+          state.passStatus = btn.getAttribute('data-pstatus') || 'all';
+          renderPasses();
+        });
+      }
+      if ($('passAddBtn')) $('passAddBtn').addEventListener('click', function () { openPassForm(null); });
+      if ($('passList')) {
+        $('passList').addEventListener('click', function (e) {
+          var btn = closest(e.target, '[data-pass-adj]');
+          if (btn) { adjustPass(btn.getAttribute('data-pass-id'), Number(btn.getAttribute('data-pass-adj'))); return; }
+          btn = closest(e.target, '[data-pass-edit]');
+          if (btn) { openPassForm(findPassById(btn.getAttribute('data-pass-edit'))); return; }
+          btn = closest(e.target, '[data-pass-del]');
+          if (btn) { deletePassConfirm(btn.getAttribute('data-pass-del')); return; }
+        });
+      }
+
       $('blockList').addEventListener('click', function (e) {
         var btn = closest(e.target, '[data-unblock]');
         if (btn) removeBlock(btn.getAttribute('data-unblock'), btn.getAttribute('data-date'));
@@ -3216,6 +3718,8 @@
         durationText: durationText,
         addMin: addMin,
         buildBackupCsv: buildBackupCsv,
+        passCard: passCard,
+        passSearchFiltered: passSearchFiltered,
         internal: {
           state: state,
           afterLoad: afterLoad,
@@ -3231,6 +3735,19 @@
           deleteClosure: deleteClosure,
           openClosureSheet: openClosureSheet,
           renderStats: renderStats,
+          renderTabStats: renderTabStats,
+          renderPasses: renderPasses,
+          setStatsMode: setStatsMode,
+          setPassSearch: setPassSearch,
+          openPassForm: openPassForm,
+          savePass: savePass,
+          adjustPass: adjustPass,
+          deletePassConfirm: deletePassConfirm,
+          refreshPasses: refreshPasses,
+          lookupAdPass: lookupAdPass,
+          renderAdPassBox: renderAdPassBox,
+          wireAdPass: wireAdPass,
+          resetAdPass: resetAdPass,
           renderCancels: renderCancels,
           renderCancelProTabs: renderCancelProTabs,
           enterApp: enterApp,
