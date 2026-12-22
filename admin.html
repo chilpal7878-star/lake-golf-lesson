@@ -265,11 +265,39 @@
     .pass-pill b{font-size:11.5px;font-weight:800;color:var(--muted);font-variant-numeric:tabular-nums;}
     .pass-pill.is-on{background:var(--green);border-color:var(--green);color:#fff;}
     .pass-pill.is-on b{color:#fff;}
-    .pass-card .pass-meta{font-size:12px;font-weight:700;color:var(--ink-2);margin-top:4px;font-variant-numeric:tabular-nums;}
+    /* 한 줄 접기(아코디언) 카드 — 기본은 머리줄만, 누르면 아래에 상세·버튼 펼침 */
+    .pass-card{padding:0;overflow:hidden;}
+    .pass-head{display:flex;align-items:center;gap:7px;width:100%;min-height:46px;padding:8px 10px 8px 12px;
+      border:0;background:transparent;text-align:left;color:inherit;font-family:inherit;min-width:0;}
+    .pass-head:active{background:var(--green-soft);}
+    .pass-card.is-open .pass-head{background:#F7FBF8;}
+    .pass-who{display:flex;align-items:center;gap:5px;min-width:0;flex:1 1 auto;}
+    .pass-name{font-size:14.5px;font-weight:800;letter-spacing:-.02em;color:var(--ink);
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
+    .pass-no{flex:none;font-size:10.5px;font-weight:800;color:var(--ink-2);background:#EFF1EE;border:1px solid var(--line);
+      border-radius:999px;padding:2px 6px;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.02em;}
+    .pass-right{display:flex;align-items:center;gap:5px;flex:none;margin-left:auto;}
+    .pass-ratio{font-size:14px;font-weight:800;color:var(--green);letter-spacing:-.01em;
+      font-variant-numeric:tabular-nums;white-space:nowrap;}
+    .pass-card.is-off .pass-ratio{color:var(--ink-2);}
+    .pass-chev{flex:none;width:20px;height:20px;display:grid;place-items:center;font-size:11px;line-height:1;color:var(--muted);
+      transition:transform .18s ease,color .18s ease;}
+    .pass-card.is-open .pass-chev{transform:rotate(180deg);color:var(--green);}
+    .pass-body{padding:9px 12px 11px;border-top:1px solid var(--line);}
+    .pass-card.just-opened .pass-body{animation:passBodyIn .18s ease-out;}
+    @keyframes passBodyIn{from{opacity:0;transform:translateY(-4px);}to{opacity:1;transform:translateY(0);}}
+    .pass-card .pass-meta{font-size:12px;font-weight:700;color:var(--ink-2);margin-top:0;font-variant-numeric:tabular-nums;}
     .pass-card .pass-count{font-size:14.5px;font-weight:800;color:var(--green);margin-top:3px;letter-spacing:-.01em;font-variant-numeric:tabular-nums;}
     .pass-card.is-off .pass-count{color:var(--ink-2);}
     .pass-card .pass-memo{font-size:11.5px;color:var(--muted);font-weight:600;margin-top:3px;word-break:keep-all;}
+    .pass-more{display:block;width:100%;height:42px;margin:2px 0 7px;border:1px solid var(--green-line);border-radius:12px;
+      background:var(--green-soft);color:var(--green);font-size:12.5px;font-weight:800;letter-spacing:-.01em;}
+    .pass-more:active{background:#DCEEE3;transform:translateY(1px);}
     .pass-actions{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap;}
+    @media (max-width:360px){
+      .pass-no{font-size:10px;padding:2px 5px;}
+      .pass-ratio{font-size:13px;}
+    }
     .pass-btn{flex:1 1 0;min-width:50px;height:38px;border:1px solid var(--line);background:#fff;border-radius:10px;
       font-size:12.5px;font-weight:800;color:var(--ink);padding:0 4px;}
     .pass-btn.plus{color:var(--green);border-color:var(--green-line);background:var(--green-soft);}
@@ -735,6 +763,7 @@
       statsPro: 'all', statsMonth: '',   // 레슨횟수 탭: 프로 필터 · 선택한 달(YYYY-MM, 비우면 이번 달)
       statsMode: 'passes',        // 레슨횟수 탭 상단 전환: 'passes' = 회원 레슨권 관리 / 'stats' = 예약 현황 통계
       passSearch: '', passStatus: 'all',   // 회원 레슨권 관리: 검색어 · 상태 필터(전체/이용중/만료됨/횟수소진/시작전)
+      passLimit: 30, expandedPassIds: {},   // 레슨권 목록: 더 보기 표시 한도(30장씩) · 펼친 카드 id 맵(+1/-1 후에도 유지)
       passEditId: null, passRemainTouched: false,   // 레슨권 등록/수정 시트 상태
       adPass: null, adDeduct: true, adPassSeq: 0,   // 대리 예약 시트: 회원 레슨권 조회 결과 · 차감 체크
       blockMode: 'block',         // 'block' = 차단 추가 / 'open' = 정기휴무 임시 오픈 / 'closure' = 휴장일 설정
@@ -1889,6 +1918,7 @@
     var PASS_STATUS_LABEL = { active: '이용중', expired: '만료됨', exhausted: '횟수소진', upcoming: '시작전' };
     var PASS_STATUS_ORDER = ['all', 'active', 'expired', 'exhausted', 'upcoming'];
     var PASS_STATUS_PILL = { all: '전체', active: '이용중', expired: '만료됨', exhausted: '횟수소진', upcoming: '시작전' };
+    var PASS_PAGE_SIZE = 30;   // 더 보기: 한 번에 30장씩
 
     function fmtDotDate(d) { return String(d == null ? '' : d).replace(/-/g, '.'); }
     function passStatusOf(p) { return (p && p.status) || 'active'; }
@@ -1920,12 +1950,20 @@
       var off = (st === 'expired' || st === 'exhausted');
       var id = esc(p.id);
       var total = num(p.total_count), remain = num(p.remaining_count);
-      return '<div class="card pass-card' + (off ? ' is-off' : '') + '" data-pass-card="' + id + '">'
-        + '<div class="card-top">'
-        + '<strong>' + esc(p.name) + '</strong>'
-        + '<span class="tag dark">회원번호 ' + esc(p.phone4) + '</span>'
+      var open = passExpandedOf(p.id);
+      return '<div class="card pass-card' + (off ? ' is-off' : '') + (open ? ' is-open' : '') + '" data-pass-card="' + id + '">'
+        + '<button type="button" class="pass-head" data-pass-toggle="' + id + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="passBody-' + id + '">'
+        + '<span class="pass-who">'
+        + '<strong class="pass-name">' + esc(p.name) + '</strong>'
+        + '<span class="pass-no">회원번호 ' + esc(p.phone4) + '</span>'
+        + '</span>'
+        + '<span class="pass-right">'
+        + '<span class="pass-ratio" aria-label="남은 횟수 ' + remain + ' / 총 ' + total + '">' + remain + '/' + total + '</span>'
         + passStatusTag(p)
-        + '</div>'
+        + '<span class="pass-chev" aria-hidden="true">▾</span>'
+        + '</span>'
+        + '</button>'
+        + '<div class="pass-body" id="passBody-' + id + '"' + (open ? '' : ' hidden') + '>'
         + '<div class="pass-meta">유효기간 ' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date)) + '</div>'
         + '<div class="pass-count">' + total + '회 중 ' + remain + '회 남음</div>'
         + (p.memo ? '<div class="pass-memo">' + esc(p.memo) + '</div>' : '')
@@ -1934,7 +1972,47 @@
         + '<button type="button" class="pass-btn minus" data-pass-adj="-1" data-pass-id="' + id + '" aria-label="' + esc(p.name) + ' 남은 횟수 1회 빼기">-1</button>'
         + '<button type="button" class="pass-btn" data-pass-edit="' + id + '">수정</button>'
         + '<button type="button" class="pass-btn danger" data-pass-del="' + id + '">삭제</button>'
-        + '</div></div>';
+        + '</div>'
+        + '</div>'
+        + '</div>';
+    }
+
+    /* 펼쳐진 카드 id 맵 — +1/-1·자동 새로고침으로 다시 그려도 펼침 상태를 유지합니다 */
+    function passExpandedOf(id) {
+      return !!(state.expandedPassIds && state.expandedPassIds[String(id)]);
+    }
+
+    function applyPassExpanded(cardEl, open, animate) {
+      if (!cardEl) return;
+      if (open) cardEl.classList.add('is-open');
+      else cardEl.classList.remove('is-open');
+      var head = cardEl.querySelector('[data-pass-toggle]');
+      if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
+      var body = cardEl.querySelector('.pass-body');
+      if (body) {
+        body.hidden = !open;
+        if (open && animate) {
+          cardEl.classList.remove('just-opened');
+          void cardEl.offsetWidth;
+          cardEl.classList.add('just-opened');
+          setTimeout(function () { cardEl.classList.remove('just-opened'); }, 220);
+        }
+      }
+    }
+
+    function togglePassExpanded(id) {
+      var key = String(id);
+      if (!state.expandedPassIds) state.expandedPassIds = {};
+      var open = !state.expandedPassIds[key];
+      if (open) state.expandedPassIds[key] = true;
+      else delete state.expandedPassIds[key];
+      var cards = document.querySelectorAll('#passList [data-pass-card]');
+      for (var i = 0; i < cards.length; i++) {
+        if (String(cards[i].getAttribute('data-pass-card')) === key) {
+          applyPassExpanded(cards[i], open, open);
+          break;
+        }
+      }
     }
 
     function renderPassPills(searchList) {
@@ -1983,7 +2061,16 @@
           + (cur !== 'all' ? ' · 상태 “' + esc(PASS_STATUS_PILL[cur]) + '”' : '')
           + ' — 다른 이름·회원번호를 입력하거나 필터를 바꿔 보세요.</div>';
       }
-      $('passList').innerHTML = list.length ? list.map(passCard).join('') : emptyHtml;
+      $('passList').innerHTML = (function () {
+        var limit = num(state.passLimit) || PASS_PAGE_SIZE;
+        var shown = list.length > limit ? list.slice(0, limit) : list;
+        var html = shown.length ? shown.map(passCard).join('') : emptyHtml;
+        var rest = list.length - shown.length;
+        if (rest > 0) {
+          html += '<button type="button" class="pass-more" data-pass-more="1">더 보기 (남은 ' + rest + '명)</button>';
+        }
+        return html;
+      })();
     }
 
     function renderTabStats() {
@@ -2007,6 +2094,7 @@
 
     function setPassSearch(v) {
       state.passSearch = String(v == null ? '' : v);
+      state.passLimit = PASS_PAGE_SIZE;
       var clear = $('passSearchClear');
       if (clear) clear.hidden = !state.passSearch;
       renderPasses();
@@ -3633,6 +3721,7 @@
           var btn = closest(e.target, '[data-pstatus]');
           if (!btn) return;
           state.passStatus = btn.getAttribute('data-pstatus') || 'all';
+          state.passLimit = PASS_PAGE_SIZE;
           renderPasses();
         });
       }
@@ -3645,6 +3734,14 @@
           if (btn) { openPassForm(findPassById(btn.getAttribute('data-pass-edit'))); return; }
           btn = closest(e.target, '[data-pass-del]');
           if (btn) { deletePassConfirm(btn.getAttribute('data-pass-del')); return; }
+          btn = closest(e.target, '[data-pass-more]');
+          if (btn) {
+            state.passLimit = (num(state.passLimit) || PASS_PAGE_SIZE) + PASS_PAGE_SIZE;
+            renderPasses();
+            return;
+          }
+          btn = closest(e.target, '[data-pass-toggle]');
+          if (btn) { togglePassExpanded(btn.getAttribute('data-pass-toggle')); return; }
         });
       }
 
@@ -3737,6 +3834,7 @@
           renderStats: renderStats,
           renderTabStats: renderTabStats,
           renderPasses: renderPasses,
+          togglePassExpanded: togglePassExpanded,
           setStatsMode: setStatsMode,
           setPassSearch: setPassSearch,
           openPassForm: openPassForm,
