@@ -50,6 +50,20 @@
 --    pg_advisory_xact_lock('pass|'||pass_id) 안에서 lesson_passes.remaining_count 를 pass_deducted 만큼 복구하고
 --    passRefunded 를 돌려줍니다. trg_sync_lesson_passes 가 자동으로 rev 를 올려 화면도 갱신됩니다.
 --    레슨예약 앱 단독 동작입니다(회원관리 앱과 연동 없음).
+--  · v13(2026-12-22): 회원당 레슨권 다중 등록 + 만료 임박 순(FIFO) 자동 차감.
+--    lesson_passes 의 회원 유니크 인덱스(lesson_passes_member_uidx)를 지우고 비유니크 인덱스
+--    lesson_passes_member_idx((lower(name_key(name)), phone4, end_date, id)) 로 교체 — 같은 회원(이름+회원번호 4자리)이
+--    만료·소진·이용중·시작전 레슨권을 여러 장 가질 수 있습니다.
+--    pick_member_pass(p_name, p_last4, p_date, p_needed): 회원의 레슨권 중 이 예약에 쓸 수 있는
+--    (p_date between start_date and end_date and remaining_count >= p_needed) 레슨권을
+--    end_date asc, start_date asc, id asc(만료 임박 순)로 고릅니다. 쓸 수 있는 게 없으면 이유를
+--    PASS_INSUFFICIENT(그 날짜 포함·잔여 부족) → PASS_NOT_STARTED(시작 전·잔여 있음) → PASS_EXPIRED(만료) 순으로 고릅니다.
+--    get_member_pass 에 p_needed(기본 1) 추가 + state·needed·totalPasses·activeRemainingTotal 반환
+--    (기존 registered·date·pass 필드는 그대로).
+--    book_lesson·admin_book_lesson 은 회원 단위 잠금(pg_advisory_xact_lock('pass_member|이름|회원번호4'))을 잡고
+--    같은 FIFO 규칙으로 고른 그 레슨권 한 장에서만 차감합니다(bookings.pass_id·pass_deducted 그대로 → 취소·복구는 항상
+--    차감된 그 레슨권으로 돌아갑니다). get_my_bookings 도 오늘 기준 가장 잘 맞는 레슨권 1장 + totalPasses·activeRemainingTotal.
+--    admin_upsert_pass 는 같은 회원의 레슨권이 이미 있어도 새 레슨권을 추가 등록합니다(중복 거부 제거).
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -173,8 +187,9 @@ alter table public.pros          enable row level security;
 -- (정책을 만들지 않음 → anon/authenticated 직접 읽기·쓰기 불가. RPC 로만 접근)
 
 -- ── v11: 회원 레슨권 (레슨횟수 · 유효기간) public.lesson_passes ─────────────
---  · 회원 한 명(정규화 이름 + 회원번호 4자리)에 한 장. RLS 켜고 정책 없음 → RPC 로만 접근.
+--  · 회원(정규화 이름 + 회원번호 4자리)에게 여러 장 등록 가능(v13). RLS 켜고 정책 없음 → RPC 로만 접근.
 --  · 유연형: 레슨권이 없는 회원은 기존처럼 예약할 수 있습니다.
+--  · 예약하면 그 날짜에 유효하고 잔여가 충분한 레슨권 중 만료일이 가장 빠른 것부터 차감합니다(FIFO).
 create table if not exists public.lesson_passes (
   id bigserial primary key,
   name text not null,
@@ -187,9 +202,11 @@ create table if not exists public.lesson_passes (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
--- 같은 회원(이름 공백 무시·대소문자 무시 + 회원번호 4자리)은 레슨권 1장
-create unique index if not exists lesson_passes_member_uidx
-  on public.lesson_passes ((lower(public.name_key(name))), phone4);
+-- v13: 회원당 여러 장 허용 — 회원 유니크 인덱스를 지우고 비유니크 인덱스(end_date, id 포함)로 교체
+-- (같은 회원의 레슨권을 만료 임박 순으로 빠르게 찾기 위한 인덱스)
+drop index if exists public.lesson_passes_member_uidx;
+create index if not exists lesson_passes_member_idx
+  on public.lesson_passes ((lower(public.name_key(name))), phone4, end_date, id);
 alter table public.lesson_passes enable row level security;
 -- (정책을 만들지 않음 → anon/authenticated 직접 읽기·쓰기 불가. RPC 로만 접근)
 
@@ -762,6 +779,7 @@ declare
   v_t text; v_cnt int; v_overlap boolean; v_adjacent boolean;
   v_dow text; v_date_s text; v_end_t text; v_msg text; v_reason text; v_cl jsonb;
   v_pass public.lesson_passes%rowtype; v_pass_id bigint; v_pass_remaining int;
+  v_pick jsonb; v_ppass jsonb; v_pstart text; v_pend text;
 begin
   v_name := public.norm_name(p_payload->>'name');
   v_last4 := public.norm_last4(p_payload->>'last4');
@@ -868,26 +886,49 @@ begin
 
   -- v11: 회원 레슨권(유연형) — 등록된 회원은 유효기간·잔여 횟수를 확인하고 예약과 같은 트랜잭션에서 차감합니다.
   --      레슨권이 없는 회원은 기존처럼 그대로 예약됩니다.
-  select lp.* into v_pass
-  from public.lesson_passes lp
-  where lp.phone4 = v_last4
-    and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
-  limit 1;
-  if found then
-    v_pass_id := v_pass.id;
+  -- v13: 회원당 여러 장 — 회원 단위 잠금 안에서 만료 임박 순(FIFO)으로 이 예약에 쓸 수 있는 레슨권 한 장을
+  --      고르고(pick_member_pass) 그 레슨권에서만 차감합니다. 쓸 수 있는 레슨권이 없으면 이유를 정확히 알려 줍니다.
+  perform pg_advisory_xact_lock(hashtext('pass_member|' || lower(public.name_key(v_name)) || '|' || v_last4));
+  v_pick := public.pick_member_pass(v_name, v_last4, v_date, v_duration);
+  if coalesce((v_pick->>'registered')::boolean, false) then
+    if coalesce(v_pick->>'state', '') <> 'PASS' then
+      v_ppass := coalesce(v_pick->'pass', '{}'::jsonb);
+      v_pstart := replace(coalesce(v_ppass->>'start_date', ''), '-', '.');
+      v_pend := replace(coalesce(v_ppass->>'end_date', ''), '-', '.');
+      if coalesce(v_pick->>'state', '') = 'PASS_NOT_STARTED' then
+        return public.fail_json('PASS_NOT_STARTED',
+          '레슨권 사용 기간 전입니다. (' || v_pstart || ' ~ ' || v_pend || ')');
+      elsif coalesce(v_pick->>'state', '') = 'PASS_INSUFFICIENT' then
+        return public.fail_json('PASS_INSUFFICIENT',
+          '잔여 횟수가 부족합니다. (남은 횟수 ' || coalesce((v_ppass->>'remaining_count')::int, 0) || '회 · 필요 ' || v_duration || '회)');
+      end if;
+      return public.fail_json('PASS_EXPIRED',
+        '레슨권 유효기간이 지났습니다. (' || v_pstart || ' ~ ' || v_pend || ')');
+    end if;
+    v_pass_id := (v_pick->>'passId')::bigint;
     perform pg_advisory_xact_lock(hashtext('pass|' || v_pass_id));
     select lp.* into v_pass from public.lesson_passes lp where lp.id = v_pass_id;
-    if v_date < v_pass.start_date then
-      return public.fail_json('PASS_NOT_STARTED',
-        '레슨권 사용 기간 전입니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ')');
-    end if;
-    if v_date > v_pass.end_date then
-      return public.fail_json('PASS_EXPIRED',
-        '레슨권 유효기간이 지났습니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ')');
-    end if;
-    if v_pass.remaining_count < v_duration then
-      return public.fail_json('PASS_INSUFFICIENT',
-        '잔여 횟수가 부족합니다. (남은 횟수 ' || v_pass.remaining_count || '회 · 필요 ' || v_duration || '회)');
+    if not found then
+      -- 그 사이 관리자가 이 레슨권을 삭제한 경우 — 한 번 더 고릅니다(남은 레슨권도 없으면 유연형으로 진행).
+      v_pass_id := null;
+      v_pick := public.pick_member_pass(v_name, v_last4, v_date, v_duration);
+      if coalesce((v_pick->>'registered')::boolean, false) then
+        return public.fail_json('PASS_INSUFFICIENT', '레슨권 정보가 방금 바뀌었습니다. 새로고침 후 다시 시도해 주세요.');
+      end if;
+    else
+      -- 잠금 후 한 번 더 확인(그 사이 관리자가 횟수·기간을 바꿨을 수 있음)
+      if v_date < v_pass.start_date then
+        return public.fail_json('PASS_NOT_STARTED',
+          '레슨권 사용 기간 전입니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ')');
+      end if;
+      if v_date > v_pass.end_date then
+        return public.fail_json('PASS_EXPIRED',
+          '레슨권 유효기간이 지났습니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ')');
+      end if;
+      if v_pass.remaining_count < v_duration then
+        return public.fail_json('PASS_INSUFFICIENT',
+          '잔여 횟수가 부족합니다. (남은 횟수 ' || v_pass.remaining_count || '회 · 필요 ' || v_duration || '회)');
+      end if;
     end if;
   end if;
 
@@ -1084,7 +1125,7 @@ language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   v_name text; v_last4 text; v_now text; v_today_key text;
   v_list jsonb; v_cancel_count int; v_cur_month text;
-  v_pass public.lesson_passes%rowtype; v_pass_json jsonb;
+  v_pass_json jsonb; v_pick jsonb;
 begin
   v_name := public.norm_name(p_payload->>'name');
   v_last4 := public.norm_last4(p_payload->>'last4');
@@ -1146,18 +1187,19 @@ begin
     and to_char(c.cancelled_at at time zone 'Asia/Seoul', 'YYYY-MM') = v_cur_month;
 
   -- v11: 회원 본인 레슨권(있는 경우) — `내 예약` 에 유효기간·잔여 횟수 표시용
-  select lp.* into v_pass
-  from public.lesson_passes lp
-  where lp.phone4 = v_last4
-    and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
-  limit 1;
-  if found then
-    v_pass_json := public.pass_to_json(v_pass, public.kr_today());
+  -- v13: 여러 장 중 오늘 기준 가장 잘 맞는 한 장(이용중·만료 임박 순 → 없으면 이유에 맞는 한 장)을 고르고,
+  --      전체 장 수(totalPasses)와 오늘 유효한 레슨권들의 잔여 합계(activeRemainingTotal)를 함께 돌려 줍니다.
+  v_pick := public.pick_member_pass(v_name, v_last4, public.kr_today(), 1);
+  if coalesce((v_pick->>'registered')::boolean, false) then
+    v_pass_json := v_pick->'pass';
   end if;
 
   return jsonb_build_object(
     'ok', true, 'name', v_name, 'bookings', v_list, 'sameDayCancelCount', v_cancel_count,
-    'pass', v_pass_json
+    'pass', v_pass_json,
+    'passState', v_pick->>'state',
+    'totalPasses', coalesce((v_pick->>'totalPasses')::int, 0),
+    'activeRemainingTotal', coalesce((v_pick->>'activeRemainingTotal')::int, 0)
   );
 end $$;
 
@@ -1457,6 +1499,7 @@ declare
   v_dow text; v_end_t text; v_msg text; v_reason text; v_reg_note text; v_st0 jsonb;
   v_cl jsonb;
   v_deduct boolean; v_pass public.lesson_passes%rowtype; v_pass_id bigint; v_pass_remaining int;
+  v_pick jsonb; v_ppass jsonb; v_pstart text; v_pend text;
 begin
   if not public.admin_check_pin(p_pin) then
     return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
@@ -1537,28 +1580,48 @@ begin
     then ' (정기휴무 시간에 넣은 대리 예약)' else '' end;
 
   -- v11: 관리자 대리 예약 레슨권 차감(p_deduct_pass, 기본 true)
+  -- v13: 회원당 여러 장 — 회원 단위 잠금 안에서 만료 임박 순(FIFO)으로 고른 레슨권 한 장에서만 차감합니다.
   v_deduct := coalesce(p_deduct_pass, true);
   if v_deduct then
-    select lp.* into v_pass
-    from public.lesson_passes lp
-    where lp.phone4 = v_last4
-      and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
-    limit 1;
-    if found then
-      v_pass_id := v_pass.id;
+    perform pg_advisory_xact_lock(hashtext('pass_member|' || lower(public.name_key(v_name)) || '|' || v_last4));
+    v_pick := public.pick_member_pass(v_name, v_last4, v_date, v_duration);
+    if coalesce((v_pick->>'registered')::boolean, false) then
+      if coalesce(v_pick->>'state', '') <> 'PASS' then
+        v_ppass := coalesce(v_pick->'pass', '{}'::jsonb);
+        v_pstart := replace(coalesce(v_ppass->>'start_date', ''), '-', '.');
+        v_pend := replace(coalesce(v_ppass->>'end_date', ''), '-', '.');
+        if coalesce(v_pick->>'state', '') = 'PASS_NOT_STARTED' then
+          return public.fail_json('PASS_NOT_STARTED',
+            '레슨권 사용 기간 전입니다. (' || v_pstart || ' ~ ' || v_pend || ') [레슨권 차감]을 해제하고 저장할 수 있습니다.');
+        elsif coalesce(v_pick->>'state', '') = 'PASS_INSUFFICIENT' then
+          return public.fail_json('PASS_INSUFFICIENT',
+            '잔여 횟수가 부족합니다. (남은 횟수 ' || coalesce((v_ppass->>'remaining_count')::int, 0) || '회 · 필요 ' || v_duration || '회) [레슨권 차감]을 해제하고 저장할 수 있습니다.');
+        end if;
+        return public.fail_json('PASS_EXPIRED',
+          '레슨권 유효기간이 지났습니다. (' || v_pstart || ' ~ ' || v_pend || ') [레슨권 차감]을 해제하고 저장해 주세요.');
+      end if;
+      v_pass_id := (v_pick->>'passId')::bigint;
       perform pg_advisory_xact_lock(hashtext('pass|' || v_pass_id));
       select lp.* into v_pass from public.lesson_passes lp where lp.id = v_pass_id;
-      if v_date < v_pass.start_date then
-        return public.fail_json('PASS_NOT_STARTED',
-          '레슨권 사용 기간 전입니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ') [레슨권 차감]을 해제하고 저장할 수 있습니다.');
-      end if;
-      if v_date > v_pass.end_date then
-        return public.fail_json('PASS_EXPIRED',
-          '레슨권 유효기간이 지났습니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ') [레슨권 차감]을 해제하고 저장해 주세요.');
-      end if;
-      if v_pass.remaining_count < v_duration then
-        return public.fail_json('PASS_INSUFFICIENT',
-          '잔여 횟수가 부족합니다. (남은 횟수 ' || v_pass.remaining_count || '회 · 필요 ' || v_duration || '회) [레슨권 차감]을 해제하고 저장할 수 있습니다.');
+      if not found then
+        v_pass_id := null;
+        v_pick := public.pick_member_pass(v_name, v_last4, v_date, v_duration);
+        if coalesce((v_pick->>'registered')::boolean, false) then
+          return public.fail_json('PASS_INSUFFICIENT', '레슨권 정보가 방금 바뀌었습니다. 새로고침 후 다시 시도해 주세요.');
+        end if;
+      else
+        if v_date < v_pass.start_date then
+          return public.fail_json('PASS_NOT_STARTED',
+            '레슨권 사용 기간 전입니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ') [레슨권 차감]을 해제하고 저장할 수 있습니다.');
+        end if;
+        if v_date > v_pass.end_date then
+          return public.fail_json('PASS_EXPIRED',
+            '레슨권 유효기간이 지났습니다. (' || to_char(v_pass.start_date, 'YYYY.MM.DD') || ' ~ ' || to_char(v_pass.end_date, 'YYYY.MM.DD') || ') [레슨권 차감]을 해제하고 저장해 주세요.');
+        end if;
+        if v_pass.remaining_count < v_duration then
+          return public.fail_json('PASS_INSUFFICIENT',
+            '잔여 횟수가 부족합니다. (남은 횟수 ' || v_pass.remaining_count || '회 · 필요 ' || v_duration || '회) [레슨권 차감]을 해제하고 저장할 수 있습니다.');
+        end if;
       end if;
     end if;
   end if;
@@ -2549,10 +2612,17 @@ returns jsonb language sql stable security definer set search_path = public, pg_
   )
 $$;
 
--- 회원 1명의 레슨권 조회 — 이름 + 회원번호가 모두 맞는 그 회원 것만 돌려줍니다(다른 회원 정보 없음).
--- 레슨권이 없으면 registered=false (유연형: 레슨권 없는 회원은 그대로 예약 가능).
-create or replace function public.get_member_pass(
-  p_name text, p_last4 text, p_date date default null
+-- 회원 1명의 레슨권 고르기 (v13) — 이름 + 회원번호가 모두 맞는 그 회원의 레슨권만 봅니다(다른 회원 정보 없음).
+--   · 그 회원의 레슨권이 없으면 registered=false (유연형: 레슨권 없는 회원은 그대로 예약 가능).
+--   · 1순위 PASS: p_date 가 유효기간 안이고 remaining_count >= p_needed 인 레슨권 중
+--            end_date asc, start_date asc, id asc → 만료일이 가장 빨리 끝나는 것부터(FIFO).
+--   · 쓸 수 있는 레슨권이 없으면 이유를 정확히 고릅니다:
+--       PASS_INSUFFICIENT — p_date 를 포함하지만 잔여가 부족(만료 임박 순으로 한 장)
+--       PASS_NOT_STARTED  — 아직 시작 전이고 잔여가 있음(시작일이 빠른 순으로 한 장)
+--       PASS_EXPIRED      — 그 외(만료된 레슨권 중 최근 만료일 순으로 한 장)
+--   · totalPasses: 이 회원의 전체 레슨권 장 수 · activeRemainingTotal: p_date 에 유효한 레슨권들의 잔여 합계
+create or replace function public.pick_member_pass(
+  p_name text, p_last4 text, p_date date default null, p_needed int default 1
 )
 returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
@@ -2560,25 +2630,104 @@ declare
   v_name text := public.norm_name(p_name);
   v_last4 text := public.norm_last4(p_last4);
   v_date date := coalesce(p_date, public.kr_today());
+  v_needed int := greatest(1, coalesce(p_needed, 1));
+  v_total int := 0;
+  v_active_remaining int := 0;
   v_row public.lesson_passes%rowtype;
+  v_state text;
 begin
-  if v_name = '' or v_last4 !~ '^\d{4}$' then
-    return public.fail_json('INVALID_INPUT', '이름과 회원번호 4자리를 정확히 입력해 주세요.');
+  select count(*)::int,
+         coalesce(sum(case when v_date between lp.start_date and lp.end_date then lp.remaining_count else 0 end), 0)::int
+    into v_total, v_active_remaining
+  from public.lesson_passes lp
+  where lp.phone4 = v_last4
+    and lower(public.name_key(lp.name)) = lower(public.name_key(v_name));
+
+  if v_total = 0 then
+    return jsonb_build_object('ok', true, 'registered', false, 'state', 'UNREGISTERED',
+      'date', to_char(v_date, 'YYYY-MM-DD'), 'needed', v_needed,
+      'totalPasses', 0, 'activeRemainingTotal', 0, 'passId', null, 'pass', null);
   end if;
+
+  -- 1순위: 이 예약(필요 횟수)을 실제로 쓸 수 있는 레슨권 — 만료 임박 순(FIFO)
   select lp.* into v_row
   from public.lesson_passes lp
   where lp.phone4 = v_last4
     and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
+    and v_date between lp.start_date and lp.end_date
+    and lp.remaining_count >= v_needed
+  order by lp.end_date asc, lp.start_date asc, lp.id asc
   limit 1;
-  if not found then
-    return jsonb_build_object('ok', true, 'registered', false, 'date', to_char(v_date, 'YYYY-MM-DD'));
+  if found then
+    v_state := 'PASS';
+  else
+    -- 2순위: 그 날짜를 포함하지만 잔여가 부족 — 만료 임박 순
+    select lp.* into v_row
+    from public.lesson_passes lp
+    where lp.phone4 = v_last4
+      and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
+      and v_date between lp.start_date and lp.end_date
+    order by lp.end_date asc, lp.start_date asc, lp.id asc
+    limit 1;
+    if found then
+      v_state := 'PASS_INSUFFICIENT';
+    else
+      -- 2순위: 아직 시작 전이고 잔여가 있는 레슨권 — 시작일이 가장 빠른 것
+      select lp.* into v_row
+      from public.lesson_passes lp
+      where lp.phone4 = v_last4
+        and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
+        and lp.start_date > v_date
+        and lp.remaining_count > 0
+      order by lp.start_date asc, lp.end_date asc, lp.id asc
+      limit 1;
+      if found then
+        v_state := 'PASS_NOT_STARTED';
+      else
+        -- 그 외: 만료된 레슨권 — 최근 만료일 순
+        select lp.* into v_row
+        from public.lesson_passes lp
+        where lp.phone4 = v_last4
+          and lower(public.name_key(lp.name)) = lower(public.name_key(v_name))
+        order by lp.end_date desc, lp.start_date desc, lp.id desc
+        limit 1;
+        v_state := 'PASS_EXPIRED';
+      end if;
+    end if;
   end if;
+
   return jsonb_build_object(
-    'ok', true,
-    'registered', true,
+    'ok', true, 'registered', true,
+    'state', v_state,
     'date', to_char(v_date, 'YYYY-MM-DD'),
+    'needed', v_needed,
+    'totalPasses', v_total,
+    'activeRemainingTotal', v_active_remaining,
+    'passId', v_row.id,
     'pass', public.pass_to_json(v_row, v_date)
   );
+end $$;
+
+-- 회원 1명의 레슨권 조회 — 이름 + 회원번호가 모두 맞는 그 회원 것만 돌려줍니다(다른 회원 정보 없음).
+-- 레슨권이 없으면 registered=false (유연형: 레슨권 없는 회원은 그대로 예약 가능).
+-- v13: p_needed(기본 1) 추가 — 2타임 예약이면 2를 넘겨 잔여가 2회 이상인 레슨권을 고릅니다.
+--      반환: pick_member_pass 결과 그대로(ok·registered·state·date·needed·totalPasses·activeRemainingTotal·passId·pass).
+--      인자가 늘어났으므로 이전 3인자 버전은 먼저 지웁니다(3인자 호출은 기본값으로 그대로 동작).
+drop function if exists public.get_member_pass(text, text, date);
+create or replace function public.get_member_pass(
+  p_name text, p_last4 text, p_date date default null, p_needed int default 1
+)
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare
+  v_name text := public.norm_name(p_name);
+  v_last4 text := public.norm_last4(p_last4);
+  v_date date := coalesce(p_date, public.kr_today());
+begin
+  if v_name = '' or v_last4 !~ '^\d{4}$' then
+    return public.fail_json('INVALID_INPUT', '이름과 회원번호 4자리를 정확히 입력해 주세요.');
+  end if;
+  return public.pick_member_pass(v_name, v_last4, v_date, p_needed);
 end $$;
 
 -- 관리자: 레슨권 전체 목록 (PIN 확인)
@@ -2605,6 +2754,8 @@ end $$;
 --  linked_deducted(합계 횟수)를 돌려줍니다. 이미 pass_id 가 있는 예약은 제외해 두 번 차감되지 않으며,
 --  연결된 예약은 나중에 회원 사전 취소·관리자 취소 때 자동으로 복구됩니다.
 --  인자가 늘어났으므로 이전 9인자 버전은 먼저 지웁니다(기존 호출은 기본값으로 그대로 동작).
+--  v13: 회원당 여러 장 허용 — 같은 이름·회원번호 4자리의 레슨권이 이미 있어도 새 레슨권을 추가 등록합니다
+--       (기존 레슨권은 그대로 두고 새 행을 insert). 회원 단위 잠금 안에서 저장·연결합니다.
 drop function if exists public.admin_upsert_pass(text, bigint, text, text, date, date, integer, integer, text);
 create or replace function public.admin_upsert_pass(
   p_pin text, p_id bigint, p_name text, p_phone4 text,
@@ -2646,29 +2797,25 @@ begin
   end if;
   if char_length(v_memo) > 200 then v_memo := left(v_memo, 200); end if;
 
+  -- v13: 같은 회원의 레슨권이 여러 장일 수 있으므로 회원 단위 잠금 안에서 저장·연결합니다.
+  perform pg_advisory_xact_lock(hashtext('pass_member|' || lower(public.name_key(v_name)) || '|' || v_phone4));
+
   if p_id is not null and p_id > 0 then
-    begin
-      update public.lesson_passes
-         set name = v_name, phone4 = v_phone4,
-             start_date = p_start_date, end_date = p_end_date,
-             total_count = p_total_count, remaining_count = v_remaining,
-             memo = v_memo, updated_at = now()
-       where id = p_id
-       returning * into v_row;
-    exception when unique_violation then
-      return public.fail_json('DUPLICATE', '같은 이름·회원번호의 레슨권이 이미 있습니다.');
-    end;
+    update public.lesson_passes
+       set name = v_name, phone4 = v_phone4,
+           start_date = p_start_date, end_date = p_end_date,
+           total_count = p_total_count, remaining_count = v_remaining,
+           memo = v_memo, updated_at = now()
+     where id = p_id
+     returning * into v_row;
     if not found then
       return public.fail_json('NOT_FOUND', '레슨권을 찾지 못했습니다. 새로고침 후 다시 시도해 주세요.');
     end if;
   else
-    begin
-      insert into public.lesson_passes(name, phone4, start_date, end_date, total_count, remaining_count, memo)
-      values (v_name, v_phone4, p_start_date, p_end_date, p_total_count, v_remaining, v_memo)
-      returning * into v_row;
-    exception when unique_violation then
-      return public.fail_json('DUPLICATE', '같은 이름·회원번호의 레슨권이 이미 있습니다. 기존 레슨권을 수정해 주세요.');
-    end;
+    -- v13: 같은 회원의 기존 레슨권(만료·소진·이용중)은 건드리지 않고 새 레슨권을 한 장 더 추가합니다.
+    insert into public.lesson_passes(name, phone4, start_date, end_date, total_count, remaining_count, memo)
+    values (v_name, v_phone4, p_start_date, p_end_date, p_total_count, v_remaining, v_memo)
+    returning * into v_row;
     v_created := true;
   end if;
 
@@ -2795,7 +2942,8 @@ revoke all on function public.lesson_sync_feed(text, date) from public;
 revoke all on function public.lesson_rev() from public;
 revoke all on function public.get_gdr_status() from public;
 revoke all on function public.update_gdr_status(text, jsonb) from public;
-revoke all on function public.get_member_pass(text, text, date) from public;
+revoke all on function public.get_member_pass(text, text, date, integer) from public;
+revoke all on function public.pick_member_pass(text, text, date, integer) from public;
 revoke all on function public.admin_list_passes(text) from public;
 revoke all on function public.admin_upsert_pass(text, bigint, text, text, date, date, integer, integer, text, boolean) from public;
 revoke all on function public.admin_adjust_pass(text, bigint, integer) from public;
@@ -2822,7 +2970,7 @@ grant execute on function public.lesson_sync_feed(text, date) to anon, authentic
 grant execute on function public.lesson_rev() to anon, authenticated;
 grant execute on function public.get_gdr_status() to anon, authenticated;
 grant execute on function public.update_gdr_status(text, jsonb) to anon, authenticated;
-grant execute on function public.get_member_pass(text, text, date) to anon, authenticated;
+grant execute on function public.get_member_pass(text, text, date, integer) to anon, authenticated;
 grant execute on function public.admin_list_passes(text) to anon, authenticated;
 grant execute on function public.admin_upsert_pass(text, bigint, text, text, date, date, integer, integer, text, boolean) to anon, authenticated;
 grant execute on function public.admin_adjust_pass(text, bigint, integer) to anon, authenticated;

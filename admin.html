@@ -271,7 +271,11 @@
       border:0;background:transparent;text-align:left;color:inherit;font-family:inherit;min-width:0;}
     .pass-head:active{background:var(--green-soft);}
     .pass-card.is-open .pass-head{background:#F7FBF8;}
-    .pass-who{display:flex;align-items:center;gap:5px;min-width:0;flex:1 1 auto;}
+    .pass-who{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-width:0;flex:1 1 auto;}
+    .pass-who-top{display:flex;align-items:center;gap:5px;min-width:0;max-width:100%;}
+    .pass-when{font-size:10.5px;font-weight:700;color:var(--muted);letter-spacing:-.02em;
+      font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;}
+    .pass-card.is-open .pass-when{color:var(--green-2);}
     .pass-name{font-size:14.5px;font-weight:800;letter-spacing:-.02em;color:var(--ink);
       white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
     .pass-no{flex:none;font-size:10.5px;font-weight:800;color:var(--ink-2);background:#EFF1EE;border:1px solid var(--line);
@@ -311,6 +315,7 @@
     .ad-pass-card.is-bad{border-color:#F2CDCA;background:var(--danger-soft);}
     .ad-pass-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;font-weight:800;letter-spacing:-.01em;}
     .ad-pass-line{font-size:11.5px;color:var(--ink-2);font-weight:700;font-variant-numeric:tabular-nums;}
+    .ad-pass-all{font-size:11px;color:var(--muted);font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums;}
     .ad-pass-warn{font-size:12px;font-weight:800;color:#B3261E;line-height:1.45;word-break:keep-all;}
     .ad-pass-check{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12.5px;font-weight:800;color:var(--ink);}
     .ad-pass-check input{width:17px;height:17px;accent-color:var(--green);flex:none;margin:0;}
@@ -656,6 +661,7 @@
         <div class="help-box" aria-label="회원 레슨권 안내" style="margin-top:12px">
           <p class="help-box-title"><i>💡</i>회원 레슨권 안내</p>
           <div class="help-item"><span class="help-key">자동 차감</span><span class="help-desc">레슨권이 등록된 회원(이름 + 회원번호 4자리)이 예약하면 <b>1타임 -1회 · 2타임 -2회</b> 자동 차감됩니다. 등록되지 않은 회원은 기존처럼 그대로 예약됩니다.</span></div>
+          <div class="help-item"><span class="help-key">다중 등록</span><span class="help-desc">같은 회원에 레슨권을 <b>여러 장</b> 등록할 수 있습니다. 예약하면 그 날짜에 유효하고 잔여가 충분한 레슨권 중 <b>만료일이 가장 빨리 끝나는 것부터</b> 차감됩니다. 취소·복구는 차감된 그 레슨권으로 돌아갑니다.</span></div>
           <div class="help-item"><span class="help-key">취소·변경</span><span class="help-desc">회원 <b>사전 취소</b>(전날까지)와 <b>관리자 취소</b>는 차감분을 복구합니다. 회원 <b>당일 취소</b>는 차감이 유지됩니다. 관리자 <b>시간 변경</b>은 횟수 변화가 없습니다.</span></div>
           <div class="help-item"><span class="help-key gray">유효기간</span><span class="help-desc">유효기간 밖(시작 전·만료)이거나 남은 횟수가 부족하면 회원 예약이 막힙니다. 빠른 보정은 카드의 <b>+1/-1</b> 버튼을 쓰세요.</span></div>
         </div>
@@ -748,7 +754,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261222d"></script>
+  <script src="app-core.js?v=20261222e"></script>
   <script>
   (function () {
     'use strict';
@@ -1945,6 +1951,22 @@
       });
     }
 
+    /* v13: 목록 정렬 — 이용중·시작전을 먼저(만료 임박 순 end_date ASC), 횟수소진·만료됨은 아래로(최근 만료 순 end_date DESC) */
+    function passStatusRank(p) {
+      var st = passStatusOf(p);
+      return (st === 'active' || st === 'upcoming') ? 0 : 1;
+    }
+    function passSortCompare(a, b) {
+      var ra = passStatusRank(a), rb = passStatusRank(b);
+      if (ra !== rb) return ra - rb;
+      var ea = String(a.end_date || ''), eb = String(b.end_date || '');
+      if (ea !== eb) return ra === 0 ? (ea < eb ? -1 : 1) : (ea > eb ? -1 : 1);
+      var sa = String(a.start_date || ''), sb = String(b.start_date || '');
+      if (sa !== sb) return ra === 0 ? (sa < sb ? -1 : 1) : (sa > sb ? -1 : 1);
+      var ia = num(a.id), ib = num(b.id);
+      return ra === 0 ? ia - ib : ib - ia;
+    }
+
     function passCard(p) {
       var st = passStatusOf(p);
       var off = (st === 'expired' || st === 'exhausted');
@@ -1954,8 +1976,11 @@
       return '<div class="card pass-card' + (off ? ' is-off' : '') + (open ? ' is-open' : '') + '" data-pass-card="' + id + '">'
         + '<button type="button" class="pass-head" data-pass-toggle="' + id + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="passBody-' + id + '">'
         + '<span class="pass-who">'
+        + '<span class="pass-who-top">'
         + '<strong class="pass-name">' + esc(p.name) + '</strong>'
         + '<span class="pass-no">회원번호 ' + esc(p.phone4) + '</span>'
+        + '</span>'
+        + '<span class="pass-when">' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date)) + '</span>'
         + '</span>'
         + '<span class="pass-right">'
         + '<span class="pass-ratio" aria-label="남은 횟수 ' + remain + ' / 총 ' + total + '">' + remain + '/' + total + '</span>'
@@ -2043,10 +2068,16 @@
       var cur = state.passStatus || 'all';
       if (PASS_STATUS_ORDER.indexOf(cur) < 0) cur = state.passStatus = 'all';
       renderPassPills(searched);
-      var list = cur === 'all' ? searched : searched.filter(function (p) { return passStatusOf(p) === cur; });
+      var list = (cur === 'all' ? searched : searched.filter(function (p) { return passStatusOf(p) === cur; })).slice().sort(passSortCompare);
 
-      var totalAll = passListAll().length;
-      $('statsTop').textContent = '등록 ' + totalAll + '명';
+      var allPasses = passListAll();
+      var totalAll = allPasses.length;
+      var memberMap = {}, memberCount = 0;
+      for (var mi = 0; mi < totalAll; mi++) {
+        var mk = String(allPasses[mi].name || '').replace(/\s+/g, '').toLowerCase() + '|' + String(allPasses[mi].phone4 || '');
+        if (!memberMap[mk]) { memberMap[mk] = 1; memberCount++; }
+      }
+      $('statsTop').textContent = '등록 ' + memberCount + '명' + (totalAll > memberCount ? ' · ' + totalAll + '장' : '');
       $('passCount').textContent = list.length === totalAll
         ? (list.length ? list.length + '장' : '없음')
         : list.length + '장 / 전체 ' + totalAll + '장';
@@ -2139,6 +2170,7 @@
       $('passBody').innerHTML = ''
         + '<p class="sheet-kicker">회원 레슨권</p>'
         + '<h2 class="sheet-title" id="passTitle">' + (pass ? '레슨권 수정' : '레슨권 등록') + '</h2>'
+        + (pass ? '' : '<p class="hint" style="margin:-2px 0 10px;font-size:11px;color:var(--muted);font-weight:700;line-height:1.5;word-break:keep-all">같은 회원의 레슨권이 이미 있어도 새 레슨권이 한 장 더 추가됩니다. 예약하면 만료일이 가장 빨리 끝나는 유효한 레슨권부터 차감됩니다.</p>')
         + '<div class="field"><label for="passName">회원 이름</label>'
         + '<input id="passName" type="text" maxlength="20" placeholder="예: 김지훈" autocomplete="off" value="' + esc(p.name || '') + '"></div>'
         + '<div class="field"><label for="passPhone4">회원번호 (숫자 4자리)</label>'
@@ -2264,6 +2296,7 @@
     function lookupAdPass(date, seq) {
       var box = $('adPassBox');
       if (!box) return;
+      state.adPassQueryDate = date || state.adPassQueryDate || '';
       var name = ($('adName') ? ($('adName').value || '').replace(/\s+/g, ' ').trim() : '');
       var raw4 = $('adLast4') ? digits($('adLast4').value) : '';
       if (!name || raw4.length !== 4) {
@@ -2272,7 +2305,8 @@
         return;
       }
       if (!HAS_SERVER || !LessonCore.Backend.getMemberPass) return;
-      LessonCore.Backend.getMemberPass(name, raw4, date).then(function (res) {
+      var needed = (state.slot && Number(state.slot.duration) === 2) ? 2 : 1;   // v13: 2타임이면 잔여 2회 이상인 레슨권
+      LessonCore.Backend.getMemberPass(name, raw4, date, needed).then(function (res) {
         if (seq !== state.adPassSeq) return;
         var b2 = $('adPassBox');
         if (!b2) return;
@@ -2291,19 +2325,31 @@
       var dur = (state.slot && Number(state.slot.duration) === 2) ? 2 : 1;
       var remain = num(p.remaining_count), total = num(p.total_count);
       var after = Math.max(0, remain - dur);
+      var st = res.state || '';
       var lessonDate = state.adPassDate || '';
       var warn = '';
-      if (lessonDate && p.start_date && lessonDate < p.start_date) warn = '레슨권 사용 기간 전입니다. (' + fmtDotDate(p.start_date) + ' ~ ' + fmtDotDate(p.end_date) + ')';
-      else if (lessonDate && p.end_date && lessonDate > p.end_date) warn = '레슨권 유효기간이 지났습니다. (' + fmtDotDate(p.start_date) + ' ~ ' + fmtDotDate(p.end_date) + ')';
-      else if (remain < dur) warn = '잔여 횟수 부족 — 남은 ' + remain + '회 · ' + dur + '타임은 ' + dur + '회 필요';
+      if (st === 'PASS_NOT_STARTED') warn = '레슨권 사용 기간 전입니다. (' + fmtDotDate(p.start_date) + ' ~ ' + fmtDotDate(p.end_date) + ')';
+      else if (st === 'PASS_EXPIRED') warn = '레슨권 유효기간이 지났습니다. (' + fmtDotDate(p.start_date) + ' ~ ' + fmtDotDate(p.end_date) + ')';
+      else if (st === 'PASS_INSUFFICIENT') warn = '잔여 횟수 부족 — 남은 ' + remain + '회 · ' + dur + '타임은 ' + dur + '회 필요';
+      else if (!st) {
+        if (lessonDate && p.start_date && lessonDate < p.start_date) warn = '레슨권 사용 기간 전입니다. (' + fmtDotDate(p.start_date) + ' ~ ' + fmtDotDate(p.end_date) + ')';
+        else if (lessonDate && p.end_date && lessonDate > p.end_date) warn = '레슨권 유효기간이 지났습니다. (' + fmtDotDate(p.start_date) + ' ~ ' + fmtDotDate(p.end_date) + ')';
+        else if (remain < dur) warn = '잔여 횟수 부족 — 남은 ' + remain + '회 · ' + dur + '타임은 ' + dur + '회 필요';
+      }
       var deduct = state.adDeduct !== false;
       var bad = !!(warn && deduct);
+      var allRemain = num(res.activeRemainingTotal);
+      var totalPasses = num(res.totalPasses);
+      var allNote = (st === 'PASS' && allRemain > remain)
+        ? '<div class="ad-pass-all">보유 전체 유효 잔여 ' + num(allRemain) + '회' + (totalPasses > 1 ? ' (레슨권 ' + num(totalPasses) + '장)' : '') + '</div>'
+        : '';
       box.hidden = false;
       box.innerHTML = '<div class="ad-pass-card' + (bad ? ' is-bad' : '') + '">'
         + '<div class="ad-pass-head">' + passStatusTag(p)
         + '<span>' + total + '회 중 ' + remain + '회 남음' + (deduct ? ' → 차감 후 ' + after + '회' : '') + '</span></div>'
         + '<div class="ad-pass-line">유효기간 ' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date))
         + (p.memo ? ' · ' + esc(p.memo) : '') + '</div>'
+        + allNote
         + (warn && deduct ? '<div class="ad-pass-warn">' + esc(warn) + '</div>' : '')
         + '<label class="ad-pass-check"><input type="checkbox" id="adPassDeduct"' + (deduct ? ' checked' : '') + '>'
         + ' 레슨권 차감 <span>(해제하면 차감 없이 대리 예약)</span></label>'
@@ -2802,7 +2848,9 @@
         for (var i = 0; i < btns.length; i++) {
           btns[i].className = 'seg-btn' + (Number(btns[i].getAttribute('data-adur')) === state.slot.duration ? ' is-on' : '');
         }
-        renderAdPassBox();
+        /* v13: 1타임↔2타임에 따라 고를 레슨권(잔여 2회 이상)이 달라지므로 다시 조회합니다 */
+        if (state.adPass && state.adPassQueryDate) lookupAdPass(state.adPassQueryDate, state.adPassSeq);
+        else renderAdPassBox();
       });
       if ($('adBook')) $('adBook').addEventListener('click', submitProxyBooking);
       if ($('adBlock')) $('adBlock').addEventListener('click', submitBlockFromSlot);
@@ -2880,10 +2928,16 @@
       var deduct = state.adDeduct !== false;
       if (state.adPass && state.adPass.pass && deduct) {
         var ap = state.adPass.pass, adur = state.slot.duration === 2 ? 2 : 1;
+        var ast = state.adPass.state || '';
         var perr = '';
-        if (meta.date < ap.start_date) perr = '레슨권 사용 기간 전입니다. (' + fmtDotDate(ap.start_date) + ' ~ ' + fmtDotDate(ap.end_date) + ')';
-        else if (meta.date > ap.end_date) perr = '레슨권 유효기간이 지났습니다. (' + fmtDotDate(ap.start_date) + ' ~ ' + fmtDotDate(ap.end_date) + ')';
-        else if (num(ap.remaining_count) < adur) perr = '잔여 횟수가 부족합니다. (남은 ' + num(ap.remaining_count) + '회 · 필요 ' + adur + '회)';
+        if (ast === 'PASS_NOT_STARTED') perr = '레슨권 사용 기간 전입니다. (' + fmtDotDate(ap.start_date) + ' ~ ' + fmtDotDate(ap.end_date) + ')';
+        else if (ast === 'PASS_EXPIRED') perr = '레슨권 유효기간이 지났습니다. (' + fmtDotDate(ap.start_date) + ' ~ ' + fmtDotDate(ap.end_date) + ')';
+        else if (ast === 'PASS_INSUFFICIENT') perr = '잔여 횟수가 부족합니다. (남은 ' + num(ap.remaining_count) + '회 · 필요 ' + adur + '회)';
+        else if (!ast) {
+          if (meta.date < ap.start_date) perr = '레슨권 사용 기간 전입니다. (' + fmtDotDate(ap.start_date) + ' ~ ' + fmtDotDate(ap.end_date) + ')';
+          else if (meta.date > ap.end_date) perr = '레슨권 유효기간이 지났습니다. (' + fmtDotDate(ap.start_date) + ' ~ ' + fmtDotDate(ap.end_date) + ')';
+          else if (num(ap.remaining_count) < adur) perr = '잔여 횟수가 부족합니다. (남은 ' + num(ap.remaining_count) + '회 · 필요 ' + adur + '회)';
+        }
         if (perr) { toast(perr + ' — [레슨권 차감]을 해제하거나 레슨권을 수정해 주세요.'); return; }
       }
 

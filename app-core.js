@@ -797,9 +797,13 @@
     bookLesson: function (payload) { return rpc('book_lesson', { p_payload: payload }); },
     cancelLesson: function (payload) { return rpc('cancel_lesson', { p_payload: payload }); },
     getMyBookings: function (payload) { return rpc('get_my_bookings', { p_payload: payload }); },
-    /* 회원 1명 레슨권(레슨횟수·유효기간) — 이름 + 회원번호가 맞는 본인 것만. 없으면 registered:false */
-    getMemberPass: function (name, last4, date) {
-      return rpc('get_member_pass', { p_name: name || '', p_last4: last4 || '', p_date: date || null });
+    /* 회원 1명 레슨권(레슨횟수·유효기간) — 이름 + 회원번호가 맞는 본인 것만. 없으면 registered:false
+       v13: 여러 장 중 이 예약(needed=1|2)에 쓸 수 있는 만료 임박 순 레슨권을 고릅니다. */
+    getMemberPass: function (name, last4, date, needed) {
+      return rpc('get_member_pass', {
+        p_name: name || '', p_last4: last4 || '', p_date: date || null,
+        p_needed: Number(needed) === 2 ? 2 : 1
+      });
     },
     /* GDR 타석 실시간 현황 (public.gdr_status — 매장 PC 확장이 올림) */
     getGdrStatus: function () { return rpc('get_gdr_status', {}); },
