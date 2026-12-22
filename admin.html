@@ -280,6 +280,8 @@
       white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
     .pass-no{flex:none;font-size:10.5px;font-weight:800;color:var(--ink-2);background:#EFF1EE;border:1px solid var(--line);
       border-radius:999px;padding:2px 6px;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.02em;}
+    .pass-chip{flex:none;font-size:10px;font-weight:800;color:var(--green);background:var(--green-soft);border:1px solid var(--green-line);
+      border-radius:999px;padding:1px 6px;white-space:nowrap;line-height:1.5;font-variant-numeric:tabular-nums;letter-spacing:-.01em;}
     .pass-right{display:flex;align-items:center;gap:5px;flex:none;margin-left:auto;}
     .pass-ratio{font-size:14px;font-weight:800;color:var(--green);letter-spacing:-.01em;
       font-variant-numeric:tabular-nums;white-space:nowrap;}
@@ -294,6 +296,17 @@
     .pass-card .pass-count{font-size:14.5px;font-weight:800;color:var(--green);margin-top:3px;letter-spacing:-.01em;font-variant-numeric:tabular-nums;}
     .pass-card.is-off .pass-count{color:var(--ink-2);}
     .pass-card .pass-memo{font-size:11.5px;color:var(--muted);font-weight:600;margin-top:3px;word-break:keep-all;}
+    /* 회원별 1칸 묶음(v14) — 펼친 카드 안에 레슨권 하위 줄을 구분선으로 쌓음 */
+    .pass-sub{padding:0;}
+    .pass-sub + .pass-sub{border-top:1px solid var(--line);margin-top:9px;padding-top:9px;}
+    .pass-sub-head{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;min-width:0;}
+    .pass-sub-date{font-size:12px;font-weight:800;color:var(--ink);letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap;}
+    .pass-sub-remain{font-size:12.5px;font-weight:800;color:var(--green);letter-spacing:-.01em;font-variant-numeric:tabular-nums;white-space:nowrap;}
+    .pass-sub.is-off .pass-sub-remain{color:var(--ink-2);}
+    .pass-sub .pass-actions{margin-top:8px;}
+    .pass-add-member{display:block;width:100%;height:38px;margin-top:10px;border:1px dashed var(--green-line);border-radius:10px;
+      background:var(--green-soft);color:var(--green);font-size:12px;font-weight:800;letter-spacing:-.01em;}
+    .pass-add-member:active{background:#DCEEE3;}
     .pass-more{display:block;width:100%;height:42px;margin:2px 0 7px;border:1px solid var(--green-line);border-radius:12px;
       background:var(--green-soft);color:var(--green);font-size:12.5px;font-weight:800;letter-spacing:-.01em;}
     .pass-more:active{background:#DCEEE3;transform:translateY(1px);}
@@ -769,7 +782,7 @@
       statsPro: 'all', statsMonth: '',   // 레슨횟수 탭: 프로 필터 · 선택한 달(YYYY-MM, 비우면 이번 달)
       statsMode: 'passes',        // 레슨횟수 탭 상단 전환: 'passes' = 회원 레슨권 관리 / 'stats' = 예약 현황 통계
       passSearch: '', passStatus: 'all',   // 회원 레슨권 관리: 검색어 · 상태 필터(전체/이용중/만료됨/횟수소진/시작전)
-      passLimit: 30, expandedPassIds: {},   // 레슨권 목록: 더 보기 표시 한도(30장씩) · 펼친 카드 id 맵(+1/-1 후에도 유지)
+      passLimit: 30, expandedMemberKeys: {},   // 레슨권 목록: 더 보기 표시 한도(30명씩) · 펼친 회원 카드 키 맵(+1/-1 후에도 유지)
       passEditId: null, passRemainTouched: false,   // 레슨권 등록/수정 시트 상태
       adPass: null, adDeduct: true, adPassSeq: 0,   // 대리 예약 시트: 회원 레슨권 조회 결과 · 차감 체크
       blockMode: 'block',         // 'block' = 차단 추가 / 'open' = 정기휴무 임시 오픈 / 'closure' = 휴장일 설정
@@ -1924,16 +1937,16 @@
     var PASS_STATUS_LABEL = { active: '이용중', expired: '만료됨', exhausted: '횟수소진', upcoming: '시작전' };
     var PASS_STATUS_ORDER = ['all', 'active', 'expired', 'exhausted', 'upcoming'];
     var PASS_STATUS_PILL = { all: '전체', active: '이용중', expired: '만료됨', exhausted: '횟수소진', upcoming: '시작전' };
-    var PASS_PAGE_SIZE = 30;   // 더 보기: 한 번에 30장씩
+    var PASS_PAGE_SIZE = 30;   // 더 보기: 한 번에 30명씩(회원 1명 = 카드 1칸)
 
     function fmtDotDate(d) { return String(d == null ? '' : d).replace(/-/g, '.'); }
     function passStatusOf(p) { return (p && p.status) || 'active'; }
 
-    function passStatusTag(p) {
-      var st = passStatusOf(p);
+    function passStatusTagOf(st) {
       var cls = (st === 'expired' || st === 'exhausted') ? ' today' : (st === 'upcoming' ? ' dark' : '');
       return '<span class="tag' + cls + '">' + esc(PASS_STATUS_LABEL[st] || st) + '</span>';
     }
+    function passStatusTag(p) { return passStatusTagOf(passStatusOf(p)); }
 
     function passListAll() {
       return (state.data && state.data.passes) ? state.data.passes : [];
@@ -1967,51 +1980,122 @@
       return ra === 0 ? ia - ib : ib - ia;
     }
 
-    function passCard(p) {
+    /* v14: 회원별 1칸 묶음 — DB name_key 와 같은 규칙(공백 제거·소문자) + 회원번호 4자리 */
+    function passNameKey(name) { return String(name == null ? '' : name).replace(/\s+/g, '').toLowerCase(); }
+    function passMemberKey(p) { return passNameKey(p && p.name) + '|' + String((p && p.phone4) || ''); }
+    function passDisplayName(name) { return String(name == null ? '' : name).replace(/\s+/g, ' ').trim(); }
+
+    /* 카드 머리줄 상태 우선순위: 이용중 > 시작전 > 횟수소진 > 만료됨 */
+    var PASS_GROUP_STATUS_ORDER = ['active', 'upcoming', 'exhausted', 'expired'];
+    function passGroupStatus(passes) {
+      for (var i = 0; i < PASS_GROUP_STATUS_ORDER.length; i++) {
+        var st = PASS_GROUP_STATUS_ORDER[i];
+        for (var j = 0; j < passes.length; j++) if (passStatusOf(passes[j]) === st) return st;
+      }
+      return 'expired';
+    }
+    /* 머리줄 잔여/총 — 이용중 레슨권이 있으면 합계, 없으면 정렬 첫 장(가장 최근) 기준 */
+    function passGroupRatio(passes) {
+      var sumR = 0, sumT = 0, act = 0;
+      for (var i = 0; i < passes.length; i++) {
+        if (passStatusOf(passes[i]) === 'active') {
+          act++; sumR += num(passes[i].remaining_count); sumT += num(passes[i].total_count);
+        }
+      }
+      if (act > 0) return { remain: sumR, total: sumT };
+      var p = passes[0] || {};
+      return { remain: num(p.remaining_count), total: num(p.total_count) };
+    }
+    /* 같은 회원의 레슨권을 한 그룹으로 묶고 카드 순서를 정합니다 */
+    function passGroupList(passes) {
+      var map = {}, keys = [];
+      for (var i = 0; i < passes.length; i++) {
+        var k = passMemberKey(passes[i]);
+        if (!map[k]) { map[k] = { key: k, passes: [] }; keys.push(k); }
+        map[k].passes.push(passes[i]);
+      }
+      var groups = [];
+      for (var j = 0; j < keys.length; j++) {
+        var g = map[keys[j]];
+        g.passes.sort(passSortCompare);
+        g.name = passDisplayName(g.passes[0].name);
+        g.phone4 = String(g.passes[0].phone4 || '');
+        g.primary = g.passes[0];
+        g.status = passGroupStatus(g.passes);
+        g.ratio = passGroupRatio(g.passes);
+        groups.push(g);
+      }
+      groups.sort(function (a, b) {
+        var c = passSortCompare(a.primary, b.primary);
+        if (c !== 0) return c;
+        return a.key < b.key ? -1 : (a.key > b.key ? 1 : 0);
+      });
+      return groups;
+    }
+
+    /* 펼친 회원 카드 key 맵 — +1/-1·자동 새로고침으로 다시 그려도 펼침 상태를 유지합니다 */
+    function passMemberExpanded(key) {
+      return !!(state.expandedMemberKeys && state.expandedMemberKeys[String(key)]);
+    }
+
+    function passSubRow(p) {
       var st = passStatusOf(p);
       var off = (st === 'expired' || st === 'exhausted');
       var id = esc(p.id);
       var total = num(p.total_count), remain = num(p.remaining_count);
-      var open = passExpandedOf(p.id);
-      return '<div class="card pass-card' + (off ? ' is-off' : '') + (open ? ' is-open' : '') + '" data-pass-card="' + id + '">'
-        + '<button type="button" class="pass-head" data-pass-toggle="' + id + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="passBody-' + id + '">'
-        + '<span class="pass-who">'
-        + '<span class="pass-who-top">'
-        + '<strong class="pass-name">' + esc(p.name) + '</strong>'
-        + '<span class="pass-no">회원번호 ' + esc(p.phone4) + '</span>'
-        + '</span>'
-        + '<span class="pass-when">' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date)) + '</span>'
-        + '</span>'
-        + '<span class="pass-right">'
-        + '<span class="pass-ratio" aria-label="남은 횟수 ' + remain + ' / 총 ' + total + '">' + remain + '/' + total + '</span>'
-        + passStatusTag(p)
-        + '<span class="pass-chev" aria-hidden="true">▾</span>'
-        + '</span>'
-        + '</button>'
-        + '<div class="pass-body" id="passBody-' + id + '"' + (open ? '' : ' hidden') + '>'
-        + '<div class="pass-meta">유효기간 ' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date)) + '</div>'
-        + '<div class="pass-count">' + total + '회 중 ' + remain + '회 남음</div>'
+      var period = esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date));
+      var who = esc(passDisplayName(p.name)) + ' ' + period;
+      return '<div class="pass-sub' + (off ? ' is-off' : '') + '" data-pass-sub="' + id + '">'
+        + '<div class="pass-sub-head">'
+        + '<span class="pass-sub-date">' + period + '</span>'
+        + '<span class="pass-sub-remain">' + total + '회 중 ' + remain + '회 남음</span>'
+        + passStatusTagOf(st)
+        + '</div>'
         + (p.memo ? '<div class="pass-memo">' + esc(p.memo) + '</div>' : '')
         + '<div class="pass-actions">'
-        + '<button type="button" class="pass-btn plus" data-pass-adj="1" data-pass-id="' + id + '" aria-label="' + esc(p.name) + ' 남은 횟수 1회 추가">+1</button>'
-        + '<button type="button" class="pass-btn minus" data-pass-adj="-1" data-pass-id="' + id + '" aria-label="' + esc(p.name) + ' 남은 횟수 1회 빼기">-1</button>'
-        + '<button type="button" class="pass-btn" data-pass-edit="' + id + '">수정</button>'
-        + '<button type="button" class="pass-btn danger" data-pass-del="' + id + '">삭제</button>'
-        + '</div>'
+        + '<button type="button" class="pass-btn plus" data-pass-adj="1" data-pass-id="' + id + '" aria-label="' + who + ' 남은 횟수 1회 추가">+1</button>'
+        + '<button type="button" class="pass-btn minus" data-pass-adj="-1" data-pass-id="' + id + '" aria-label="' + who + ' 남은 횟수 1회 빼기">-1</button>'
+        + '<button type="button" class="pass-btn" data-pass-edit="' + id + '" aria-label="' + who + ' 레슨권 수정">수정</button>'
+        + '<button type="button" class="pass-btn danger" data-pass-del="' + id + '" aria-label="' + who + ' 레슨권 삭제">삭제</button>'
         + '</div>'
         + '</div>';
     }
 
-    /* 펼쳐진 카드 id 맵 — +1/-1·자동 새로고침으로 다시 그려도 펼침 상태를 유지합니다 */
-    function passExpandedOf(id) {
-      return !!(state.expandedPassIds && state.expandedPassIds[String(id)]);
+    /* v14: 회원 1명 = 아코디언 카드 1칸. 펼치면 그 회원의 레슨권이 구분선으로 나뉜 하위 줄로 쌓입니다. */
+    function passMemberCard(g, idx) {
+      var open = passMemberExpanded(g.key);
+      var off = (g.status === 'expired' || g.status === 'exhausted');
+      var domId = 'passMemberBody-' + idx;
+      var chip = g.passes.length >= 2
+        ? '<span class="pass-chip" aria-label="레슨권 ' + g.passes.length + '장">' + g.passes.length + '장</span>'
+        : '';
+      return '<div class="card pass-card pass-member-card' + (off ? ' is-off' : '') + (open ? ' is-open' : '') + '" data-member-card="' + esc(g.key) + '">'
+        + '<button type="button" class="pass-head pass-member-head" data-member-toggle="' + esc(g.key) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="' + domId + '">'
+        + '<span class="pass-who">'
+        + '<span class="pass-who-top">'
+        + '<strong class="pass-name">' + esc(g.name) + '</strong>'
+        + '<span class="pass-no">회원번호 ' + esc(g.phone4) + '</span>'
+        + chip
+        + '</span>'
+        + '</span>'
+        + '<span class="pass-right">'
+        + '<span class="pass-ratio" aria-label="남은 횟수 ' + g.ratio.remain + ' / 총 ' + g.ratio.total + '">' + g.ratio.remain + '/' + g.ratio.total + '</span>'
+        + passStatusTagOf(g.status)
+        + '<span class="pass-chev" aria-hidden="true">▾</span>'
+        + '</span>'
+        + '</button>'
+        + '<div class="pass-body" id="' + domId + '"' + (open ? '' : ' hidden') + '>'
+        + g.passes.map(passSubRow).join('')
+        + '<button type="button" class="pass-add-member" data-pass-add-member="1" data-member-name="' + esc(g.name) + '" data-member-phone="' + esc(g.phone4) + '">+ 이 회원 레슨권 추가</button>'
+        + '</div>'
+        + '</div>';
     }
 
-    function applyPassExpanded(cardEl, open, animate) {
+    function applyMemberExpanded(cardEl, open, animate) {
       if (!cardEl) return;
       if (open) cardEl.classList.add('is-open');
       else cardEl.classList.remove('is-open');
-      var head = cardEl.querySelector('[data-pass-toggle]');
+      var head = cardEl.querySelector('[data-member-toggle]');
       if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
       var body = cardEl.querySelector('.pass-body');
       if (body) {
@@ -2025,16 +2109,16 @@
       }
     }
 
-    function togglePassExpanded(id) {
-      var key = String(id);
-      if (!state.expandedPassIds) state.expandedPassIds = {};
-      var open = !state.expandedPassIds[key];
-      if (open) state.expandedPassIds[key] = true;
-      else delete state.expandedPassIds[key];
-      var cards = document.querySelectorAll('#passList [data-pass-card]');
+    function toggleMemberExpanded(key) {
+      key = String(key);
+      if (!state.expandedMemberKeys) state.expandedMemberKeys = {};
+      var open = !state.expandedMemberKeys[key];
+      if (open) state.expandedMemberKeys[key] = true;
+      else delete state.expandedMemberKeys[key];
+      var cards = document.querySelectorAll('#passList [data-member-card]');
       for (var i = 0; i < cards.length; i++) {
-        if (String(cards[i].getAttribute('data-pass-card')) === key) {
-          applyPassExpanded(cards[i], open, open);
+        if (String(cards[i].getAttribute('data-member-card')) === key) {
+          applyMemberExpanded(cards[i], open, open);
           break;
         }
       }
@@ -2069,18 +2153,16 @@
       if (PASS_STATUS_ORDER.indexOf(cur) < 0) cur = state.passStatus = 'all';
       renderPassPills(searched);
       var list = (cur === 'all' ? searched : searched.filter(function (p) { return passStatusOf(p) === cur; })).slice().sort(passSortCompare);
+      var groups = passGroupList(list);
 
       var allPasses = passListAll();
       var totalAll = allPasses.length;
-      var memberMap = {}, memberCount = 0;
-      for (var mi = 0; mi < totalAll; mi++) {
-        var mk = String(allPasses[mi].name || '').replace(/\s+/g, '').toLowerCase() + '|' + String(allPasses[mi].phone4 || '');
-        if (!memberMap[mk]) { memberMap[mk] = 1; memberCount++; }
-      }
+      var memberCount = passGroupList(allPasses).length;
       $('statsTop').textContent = '등록 ' + memberCount + '명' + (totalAll > memberCount ? ' · ' + totalAll + '장' : '');
-      $('passCount').textContent = list.length === totalAll
-        ? (list.length ? list.length + '장' : '없음')
-        : list.length + '장 / 전체 ' + totalAll + '장';
+      var isAllView = list.length === totalAll && groups.length === memberCount;
+      $('passCount').textContent = isAllView
+        ? (groups.length ? groups.length + '명' + (totalAll > groups.length ? ' · ' + totalAll + '장' : '') : '없음')
+        : groups.length + '명 · ' + list.length + '장 / 전체 ' + memberCount + '명' + (totalAll > memberCount ? ' · ' + totalAll + '장' : '');
 
       var q = String(state.passSearch || '').trim();
       var emptyHtml;
@@ -2094,9 +2176,9 @@
       }
       $('passList').innerHTML = (function () {
         var limit = num(state.passLimit) || PASS_PAGE_SIZE;
-        var shown = list.length > limit ? list.slice(0, limit) : list;
-        var html = shown.length ? shown.map(passCard).join('') : emptyHtml;
-        var rest = list.length - shown.length;
+        var shown = groups.length > limit ? groups.slice(0, limit) : groups;
+        var html = shown.length ? shown.map(function (g, i) { return passMemberCard(g, i); }).join('') : emptyHtml;
+        var rest = groups.length - shown.length;
         if (rest > 0) {
           html += '<button type="button" class="pass-more" data-pass-more="1">더 보기 (남은 ' + rest + '명)</button>';
         }
@@ -2157,12 +2239,14 @@
       return d.getUTCFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd;
     }
 
-    function openPassForm(pass) {
+    /* pass = 수정할 레슨권 | null(신규). prefill = { name, phone4 } 이면 그 회원으로 미리 채워 신규 등록 */
+    function openPassForm(pass, prefill) {
       state.passEditId = pass ? pass.id : null;
       state.passRemainTouched = false;
       var today = (state.data && state.data.today) || '';
+      var pf = prefill || {};
       var p = pass || {
-        name: '', phone4: '',
+        name: pf.name || '', phone4: pf.phone4 || '',
         start_date: today || '',
         end_date: today ? addDaysStr(today, 89) : '',
         total_count: 20, remaining_count: 20, memo: ''
@@ -2202,7 +2286,15 @@
         if (remainEl) remainEl.value = totalEl.value;
       });
       if (remainEl) remainEl.addEventListener('input', function () { state.passRemainTouched = true; });
-      setTimeout(function () { var el = $('passName'); if (el && !pass) el.focus(); }, 240);
+      setTimeout(function () {
+        if (pass) return;
+        var el = (pf.name && !pf.phone4) ? $('passPhone4') : $('passName');
+        if (el && !el.value) el.focus();
+      }, 240);
+    }
+
+    function openPassMemberForm(name, phone4) {
+      openPassForm(null, { name: passDisplayName(name), phone4: digits(phone4).slice(-4) });
     }
 
     function savePass() {
@@ -3794,8 +3886,13 @@
             renderPasses();
             return;
           }
-          btn = closest(e.target, '[data-pass-toggle]');
-          if (btn) { togglePassExpanded(btn.getAttribute('data-pass-toggle')); return; }
+          btn = closest(e.target, '[data-pass-add-member]');
+          if (btn) {
+            openPassMemberForm(btn.getAttribute('data-member-name'), btn.getAttribute('data-member-phone'));
+            return;
+          }
+          btn = closest(e.target, '[data-member-toggle]');
+          if (btn) { toggleMemberExpanded(btn.getAttribute('data-member-toggle')); return; }
         });
       }
 
@@ -3869,7 +3966,9 @@
         durationText: durationText,
         addMin: addMin,
         buildBackupCsv: buildBackupCsv,
-        passCard: passCard,
+        passMemberCard: passMemberCard,
+        passSubRow: passSubRow,
+        passGroupList: passGroupList,
         passSearchFiltered: passSearchFiltered,
         internal: {
           state: state,
@@ -3888,7 +3987,8 @@
           renderStats: renderStats,
           renderTabStats: renderTabStats,
           renderPasses: renderPasses,
-          togglePassExpanded: togglePassExpanded,
+          toggleMemberExpanded: toggleMemberExpanded,
+          openPassMemberForm: openPassMemberForm,
           setStatsMode: setStatsMode,
           setPassSearch: setPassSearch,
           openPassForm: openPassForm,
