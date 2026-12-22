@@ -926,7 +926,7 @@
       var name = '', sub = '', action = '';
       if (s.s === 'booked') {
         name = esc(s.n || '예약');
-        sub = '뒷4자리 ' + esc(s.l4 || '----');
+        sub = '회원번호 ' + esc(s.l4 || '----');
         if (s.p === 'top') sub = '40분 연속 · ' + sub;
         action = '';
       } else if (s.s === 'blocked') {
@@ -1425,7 +1425,7 @@
         + '<div class="card-top"><strong>' + esc(c.dateLabel) + ' (' + esc(c.dow) + ')</strong>'
         + '<span class="tag dark">' + esc(c.proName || c.proId || '-') + '</span>'
         + (c.sameDay ? '<span class="tag today">당일 · ' + slots + '회 차감</span>' : '') + '</div>'
-        + '<div class="card-line"><b>' + esc(c.name) + '</b> · 뒷4자리 ' + esc(c.last4 || '----')
+        + '<div class="card-line"><b>' + esc(c.name) + '</b> · 회원번호 ' + esc(c.last4 || '----')
         + ' · ' + esc(c.time) + '</div>'
         + '<div class="card-line" style="color:var(--muted);font-size:11px">취소 ' + esc(c.cancelledAt || '-') + '</div>'
         + '<div class="card-actions"><button type="button" class="link-danger" data-delcancel="' + esc(String(c.row)) + '">삭제</button></div>'
@@ -1443,7 +1443,7 @@
         + '<h3 style="margin:0 0 8px;font-size:16.5px;font-weight:800">취소 기록을 삭제할까요?</h3>'
         + '<div style="font-size:13px;color:#49584F;line-height:1.6">'
         + '<b>' + esc(c.dateLabel) + ' (' + esc(c.dow) + ') ' + esc(c.time) + '</b><br>'
-        + esc(c.name) + ' · 뒷4자리 ' + esc(c.last4 || '----') + ' · ' + esc(c.proName) + ' 프로'
+        + esc(c.name) + ' · 회원번호 ' + esc(c.last4 || '----') + ' · ' + esc(c.proName) + ' 프로'
         + '</div>'
         + '<p class="hint" style="margin:9px 0 0;color:#7A5A16;font-weight:700">' + esc(when) + '</p>'
         + '<div class="field" style="margin-top:12px"><label for="cfPin">관리자 비밀번호 (4자리)</label>'
@@ -2240,7 +2240,7 @@
         + '<p class="hint">전화·현장 예약을 대신 넣습니다. 관리자는 <b>하루 1회 제한 없이</b> 저장됩니다.</p>'
         + '<div class="field"><label for="adName">회원 이름</label>'
         + '<input id="adName" type="text" maxlength="20" placeholder="예: 김지훈" autocomplete="off"></div>'
-        + '<div class="field"><label for="adLast4">연락처 뒷 4자리 (모르면 비움 → 0000)</label>'
+        + '<div class="field"><label for="adLast4">회원번호 (모르면 비움 → 0000)</label>'
         + '<input id="adLast4" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="0000" autocomplete="off"></div>'
         + '<div class="seg" id="adSeg">'
         + '<button type="button" class="seg-btn is-on" data-adur="1">1타임 <span>20분</span></button>'
@@ -2300,7 +2300,7 @@
         + '<p class="hint">전화·현장 예약을 대신 넣습니다. 정기휴무 시간도 바로 저장됩니다. (회원에게 열지 않아도 됨)</p>'
         + '<div class="field"><label for="adName">회원 이름</label>'
         + '<input id="adName" type="text" maxlength="20" placeholder="예: 김지훈" autocomplete="off"></div>'
-        + '<div class="field"><label for="adLast4">연락처 뒷 4자리 (모르면 비움 → 0000)</label>'
+        + '<div class="field"><label for="adLast4">회원번호 (모르면 비움 → 0000)</label>'
         + '<input id="adLast4" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="0000" autocomplete="off"></div>'
         + '<button type="button" class="btn-primary" id="adBook">대리 예약 저장</button>'
         + '</div>'
@@ -2341,7 +2341,7 @@
       var name = ($('adName').value || '').replace(/\s+/g, ' ').trim();
       var raw4 = digits($('adLast4').value);
       if (!name) { toast('회원 이름을 입력해 주세요.'); return; }
-      if (raw4 && raw4.length !== 4) { toast('연락처 뒷 4자리를 숫자 4자리로 입력하거나 비워 주세요.'); return; }
+      if (raw4 && raw4.length !== 4) { toast('회원번호를 숫자 4자리로 입력하거나 비워 주세요.'); return; }
 
       var btn = $('adBook');
       btn.disabled = true;
@@ -2425,7 +2425,7 @@
         + '<div class="summary-row"><span>날짜</span><strong>' + esc(meta.dateLabel) + ' (' + esc(meta.dow) + ')</strong></div>'
         + '<div class="summary-row"><span>시간</span><strong>' + esc(rangeText(range.start, range.end)) + '</strong></div>'
         + '<div class="summary-row"><span>수업 길이</span><strong>' + esc(durationText(range.count)) + '</strong></div>'
-        + '<div class="summary-row"><span>연락처</span><strong>뒷4자리 ' + esc(s.l4 || '----') + '</strong></div>'
+        + '<div class="summary-row"><span>회원번호</span><strong>' + esc(s.l4 || '----') + '</strong></div>'
         + '<div class="summary-row"><span>예약일시</span><strong>' + esc(s.at || '-') + '</strong></div>'
         + '</div>'
         + '<p class="hint" style="margin:0 0 10px;font-size:11.5px;color:var(--muted)">취소하면 그 시간은 바로 다른 회원에게 열리고, 취소기록에 남습니다.<br>'
@@ -2570,7 +2570,7 @@
         title: '이 예약을 취소할까요?',
         body: '<b>' + esc(currentMeta().dateLabel) + ' (' + esc(currentMeta().dow) + ') '
           + esc(rangeText(range.start, range.end)) + '</b><br>'
-          + esc(s.n) + ' · 뒷4자리 ' + esc(s.l4 || '----') + ' · ' + esc(durationText(range.count)),
+          + esc(s.n) + ' · 회원번호 ' + esc(s.l4 || '----') + ' · ' + esc(durationText(range.count)),
         warning: '취소하면 그 시간은 바로 열리고, 취소기록에 남습니다.',
         okLabel: '관리자 취소',
         noLabel: '그만두기',
@@ -2909,7 +2909,7 @@
 
     /** admin_export_all 응답 → UTF-8 BOM CSV 문자열 (엑셀에서 한글 안 깨짐) */
     function buildBackupCsv(raw) {
-      var HEAD = ['구분', '날짜', '시간', '프로', '회원명', '연락처(뒷4자리)', '예약유형/상태', '비고/사유', '생성일시'];
+      var HEAD = ['구분', '날짜', '시간', '프로', '회원명', '회원번호', '예약유형/상태', '비고/사유', '생성일시'];
       var rows = [], i, r;
       var bookings = (raw && raw.bookings) || [];
       var cancels = (raw && raw.cancels) || [];
