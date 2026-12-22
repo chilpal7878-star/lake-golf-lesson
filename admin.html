@@ -53,7 +53,7 @@
     .lock-link{display:inline-block;margin-top:20px;color:rgba(255,255,255,.55);font-size:12.5px;font-weight:700;text-decoration:none;}
 
     /* ── 상단 ── */
-    .topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:10px;
+    .topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;row-gap:5px;
       padding:calc(10px + env(safe-area-inset-top)) 0 9px;
       background:linear-gradient(#F1F3F0 74%,rgba(241,243,240,0));}
     .brand{display:flex;align-items:center;gap:9px;min-width:0;}
@@ -61,16 +61,27 @@
       font-size:16px;flex:none;}
     .brand h1{margin:0;font-size:16px;font-weight:800;letter-spacing:-.02em;}
     .brand p{margin:0;font-size:11px;color:var(--muted);font-weight:600;}
-    .top-actions{display:flex;gap:6px;flex:none;}
+    .top-actions{display:flex;gap:6px;flex:none;margin-left:auto;}
     .mini-btn{border:1px solid var(--line);background:#fff;color:var(--ink-2);border-radius:999px;padding:7px 11px;
       font-size:12px;font-weight:800;text-decoration:none;box-shadow:var(--shadow);white-space:nowrap;}
     .mini-btn.dark{background:var(--dark);border-color:var(--dark);color:#fff;}
     .mini-btn.export{color:var(--green);border-color:var(--green-line);background:var(--green-soft);}
+    /* ⛳ 타석 현황 — 엑셀 백업 바로 옆, 밝은 초록 테두리 버튼 (회원 화면 .btn-gdr와 같은 색) */
+    #gdrBtn{color:var(--green);border-color:var(--green-line);background:#fff;}
+    #gdrBtn:hover{background:var(--green-soft);}
+    #gdrBtn:active{background:#DCEEE3;transform:translateY(1px);}
     .mini-btn:disabled{opacity:.6;}
-    @media (max-width:400px){
-      .top-actions{gap:4px;}
-      .mini-btn{padding:6px 8px;font-size:11px;}
-      .brand h1{font-size:15px;}
+    @media (max-width:430px){
+      .topbar{gap:6px;}
+      .brand{gap:6px;}
+      .brand-mark{width:29px;height:29px;border-radius:9px;font-size:14px;}
+      .brand h1{font-size:14px;}
+      .brand p{font-size:10px;}
+      .top-actions{gap:3px;}
+      .mini-btn{padding:5px 6px;font-size:10.5px;letter-spacing:-.03em;}
+    }
+    @media (max-width:370px){
+      .mini-btn{padding:5px 5px;letter-spacing:-.04em;}
     }
 
     /* ── 프로 / 주 / 요일 ── */
@@ -343,6 +354,59 @@
     .summary-row > strong{font-weight:800;text-align:right;}
     .divider{display:flex;align-items:center;gap:9px;margin:14px 0 11px;color:var(--muted);font-size:10.5px;font-weight:800;letter-spacing:.08em;}
     .divider:before,.divider:after{content:'';flex:1;height:1px;background:var(--line);}
+    /* ── GDR 타석 현황 모달 (회원 화면과 같은 4×4 카드) ── */
+    .gdr-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:10px;}
+    .gdr-total{flex:none;margin-top:4px;font-size:11.5px;font-weight:800;color:var(--green-2);
+      background:var(--green-soft);border:1px solid var(--green-line);border-radius:999px;padding:4px 10px;white-space:nowrap;}
+    .gdr-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 0 8px;}
+    .gdr-chip{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;
+      border-radius:14px;padding:8px 4px 8px;border:1.5px solid transparent;min-width:0;}
+    .gdr-chip .gdr-chip-label{font-size:11.5px;font-weight:800;letter-spacing:.01em;opacity:.9;line-height:1.25;}
+    .gdr-chip .gdr-chip-num{font-size:27px;font-weight:900;line-height:1.05;letter-spacing:-.03em;font-variant-numeric:tabular-nums;}
+    .gdr-chip.is-wait{background:#E3F6EA;border-color:#A9DDBD;color:#0E7A41;}
+    .gdr-chip.is-use{background:#FFEBD2;border-color:#F5BE82;color:#B45309;}
+    .gdr-chip.is-off{background:#EEF1EE;border-color:#D9E0D9;color:#6B776E;}
+    .gdr-live{display:flex;align-items:center;gap:6px;margin:0 0 10px;font-size:11.5px;font-weight:700;color:var(--ink-2);
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .gdr-live .gdr-dot{width:8px;height:8px;border-radius:50%;background:#22C55E;flex:none;box-shadow:0 0 0 3px rgba(34,197,94,.16);}
+    .gdr-live.is-stale{color:#C2410C;font-weight:800;}
+    .gdr-live.is-stale .gdr-dot{background:#F97316;box-shadow:0 0 0 3px rgba(249,115,22,.18);}
+    .gdr-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 12px;}
+    .gdr-bay{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+      aspect-ratio:1/1;border-radius:12px;border:1.5px solid var(--line);padding:4px 2px;min-width:0;text-align:center;
+      box-shadow:0 2px 6px rgba(21,36,27,.06);overflow:hidden;}
+    .gdr-bay .gdr-no{font-size:22px;font-weight:900;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums;}
+    .gdr-bay .gdr-state{font-size:11px;font-weight:800;letter-spacing:-.01em;line-height:1.15;}
+    .gdr-bay .gdr-remain{font-size:15px;font-weight:900;letter-spacing:-.02em;line-height:1.15;font-variant-numeric:tabular-nums;}
+    .gdr-bay .gdr-end{font-size:10px;font-weight:700;opacity:.85;line-height:1.1;font-variant-numeric:tabular-nums;}
+    /* 대기중 = 선명한 연초록 (빈 타석이 한눈에) */
+    .gdr-bay.is-wait{background:#DDF5E5;border-color:#1E8B54;color:#0B6B39;}
+    .gdr-bay.is-wait .gdr-no{color:#085C30;}
+    /* 사용중 = 따뜻한 연주황 강조 */
+    .gdr-bay.is-use{background:#FFE7C7;border-color:#D97706;color:#8A3B05;box-shadow:0 3px 10px rgba(217,119,6,.22);}
+    .gdr-bay.is-use .gdr-no{color:#7C2D12;}
+    .gdr-bay.is-use .gdr-remain{color:#C2410C;}
+    /* 오프라인 = 차분한 연회색 */
+    .gdr-bay.is-off{background:#EEF1EE;border-color:#D5DCD5;color:#8A958D;box-shadow:none;}
+    .gdr-bay.is-off .gdr-no{color:#9AA59C;}
+    .gdr-bay.is-other{background:#FBF3DF;border-color:#EFDFB5;color:#7A5A16;}
+    .gdr-empty{display:flex;flex-direction:column;align-items:center;gap:4px;padding:30px 12px;margin-bottom:12px;
+      text-align:center;border:1px dashed var(--line);border-radius:16px;background:#FAFBF9;color:var(--ink-2);font-size:12.5px;line-height:1.6;}
+    .gdr-empty b{font-size:15px;color:var(--ink);}
+    .gdr-empty-mark{font-size:30px;line-height:1.2;}
+    .gdr-foot{display:flex;gap:8px;align-items:stretch;margin-top:2px;}
+    .gdr-foot .btn-ghost{flex:1;width:auto;height:48px;margin-top:0;font-size:15px;}
+    .gdr-refresh{flex:1.25;height:48px;border:0;border-radius:15px;background:var(--green);color:#fff;
+      font-size:15.5px;font-weight:800;box-shadow:0 8px 20px rgba(30,107,70,.24);}
+    .gdr-refresh:disabled{opacity:.6;box-shadow:none;}
+    .gdr-refresh:active{background:#175538;}
+    @media (min-width:560px){
+      .gdr-bay .gdr-no{font-size:28px;}
+      .gdr-bay .gdr-state{font-size:12.5px;}
+      .gdr-bay .gdr-remain{font-size:18px;}
+      .gdr-bay .gdr-end{font-size:11px;}
+    }
+
     .confirm{position:fixed;inset:0;z-index:70;display:none;align-items:center;justify-content:center;
       padding:22px;background:rgba(12,22,16,.46);}
     .confirm.is-on{display:flex;}
@@ -391,6 +455,7 @@
       </div>
       <div class="top-actions">
         <button type="button" class="mini-btn export" id="exportBtn" title="전체 예약·취소·차단 내역을 엑셀(CSV)로 내려받기">📥 엑셀 백업</button>
+        <button type="button" class="mini-btn" id="gdrBtn" title="GDR 16타석 실시간 현황 보기">⛳ 타석 현황</button>
         <a class="mini-btn" id="sheetLink" href="#" target="_blank" rel="noopener">DB 관리</a>
         <button type="button" class="mini-btn dark" id="lockBtn">잠금</button>
       </div>
@@ -563,6 +628,11 @@
     <div id="proBody"></div>
   </section>
 
+  <section class="sheet" id="gdrSheet" role="dialog" aria-modal="true" aria-labelledby="gdrTitle">
+    <div class="sheet-grip"></div>
+    <div id="gdrBody"></div>
+  </section>
+
   <div class="confirm" id="confirmBox" role="alertdialog" aria-modal="true">
     <div class="confirm-card" id="confirmCard"></div>
   </div>
@@ -585,7 +655,8 @@
       blockMode: 'block',         // 'block' = 차단 추가 / 'open' = 정기휴무 임시 오픈 / 'closure' = 휴장일 설정
       closureRepeat: 'once',      // 휴장일 설정: 'once' = 한번만 / 'monthly' = 매월 날짜 / 'monthly_weekday' = 매월 요일
       proEditId: '',              // 프로 관리: 수정 중인 프로 id (빈 값 = 새 프로)
-      rs: null                    // 예약된 칸 → 시간 변경 패널 상태
+      rs: null,                   // 예약된 칸 → 시간 변경 패널 상태
+      gdr: null, gdrLoading: false, gdrError: ''   // GDR 타석 현황 모달 상태
     };
 
     /* 자동 새로고침(실시간) — 조용히 다시 불러오기 상태 */
@@ -2620,12 +2691,175 @@
       $('backdrop').classList.remove('is-on');
       $('slotSheet').classList.remove('is-on');
       $('proSheet').classList.remove('is-on');
+      $('gdrSheet').classList.remove('is-on');
+      stopGdrTimer();
       document.body.style.overflow = '';
       $('slotBody').innerHTML = '';   // 닫힌 시트의 버튼이 뒤에 남지 않게
       $('proBody').innerHTML = '';
+      $('gdrBody').innerHTML = '';
       state.slot = null;
       state.rs = null;
       state.proEditId = '';
+    }
+
+    /* ────────────────────────── GDR 타석 현황 ──────────────────────────
+     *  매장 PC 크롬 확장이 올린 public.gdr_status 를 읽어 GDR 타석 현황 모달에 보여 줍니다.
+     *  회원 화면(index.html)과 같은 4×4 카드이며, 모달이 열려 있는 동안 15초마다
+     *  자동 새로고침, 닫으면 중지합니다. */
+    var GDR_REFRESH_MS = 15000;
+    var GDR_STALE_MS = 5 * 60 * 1000;
+    var gdrTimer = null;
+
+    function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+    function kstHMS(d) {
+      try {
+        return d.toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul', hour12: false });
+      } catch (e) {
+        return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+      }
+    }
+
+    function gdrTimeText(iso, withSec) {
+      if (!iso) return '';
+      var d = new Date(iso);
+      if (isNaN(d.getTime())) return '';
+      var s = kstHMS(d);
+      return withSec ? s : s.slice(0, 5);
+    }
+
+    function gdrStateKey(stateText) {
+      var s = String(stateText == null ? '' : stateText).trim();
+      if (s === '대기중') return 'wait';
+      if (s === '사용중') return 'use';
+      if (s === '오프라인') return 'off';
+      return 'other';
+    }
+
+    function buildGdrHTML() {
+      var res = state.gdr;
+      var bays = (res && res.ok && Array.isArray(res.bays)) ? res.bays : null;
+      var updatedAt = (res && res.ok) ? res.updated_at : null;
+      var total = bays ? bays.length : 0;
+      var wait = 0, use = 0, off = 0;
+      if (bays) for (var i = 0; i < bays.length; i++) {
+        var k = gdrStateKey(bays[i] && bays[i].state);
+        if (k === 'wait') wait++; else if (k === 'use') use++; else if (k === 'off') off++;
+      }
+      var stale = false;
+      if (updatedAt) {
+        var t = new Date(updatedAt).getTime();
+        if (!isNaN(t)) stale = (Date.now() - t) > GDR_STALE_MS;
+      }
+      var foot = '<div class="gdr-foot">'
+        + '<button type="button" class="btn-ghost gdr-btn" id="gdrClose">닫기</button>'
+        + '<button type="button" class="gdr-refresh" id="gdrRefresh"' + (state.gdrLoading ? ' disabled' : '') + '>'
+        + (state.gdrLoading ? '불러오는 중…' : '🔄 새로고침') + '</button></div>';
+
+      var html = '<div class="gdr-head">'
+        + '<div><p class="sheet-kicker">GDR 실시간 현황</p>'
+        + '<h2 class="sheet-title" id="gdrTitle" style="margin:0">GDR 타석 현황</h2></div>'
+        + (bays && total ? '<span class="gdr-total">총 ' + total + '타석</span>' : '')
+        + '</div>';
+
+      if (!bays) {
+        if (state.gdrError) {
+          html += '<div class="gdr-empty"><div class="gdr-empty-mark">📡</div>'
+            + '<b>타석 현황을 불러오지 못했습니다.</b><span>' + esc(state.gdrError) + '</span></div>' + foot;
+        } else {
+          html += '<div class="loading"><div class="spinner"></div>타석 현황을 불러오는 중…</div>' + foot;
+        }
+        return html;
+      }
+
+      if (!total) {
+        html += '<div class="gdr-empty"><div class="gdr-empty-mark">🖥️</div>'
+          + '<b>아직 매장 PC가 연결되지 않았습니다.</b>'
+          + '<span>잠시 후 다시 확인해 주세요.</span></div>' + foot;
+        return html;
+      }
+
+      html += '<div class="gdr-summary">'
+        + '<div class="gdr-chip is-wait"><span class="gdr-chip-label">대기</span><span class="gdr-chip-num">' + wait + '</span></div>'
+        + '<div class="gdr-chip is-use"><span class="gdr-chip-label">사용중</span><span class="gdr-chip-num">' + use + '</span></div>'
+        + '<div class="gdr-chip is-off"><span class="gdr-chip-label">오프라인</span><span class="gdr-chip-num">' + off + '</span></div>'
+        + '</div>';
+      html += '<div class="gdr-live' + (stale ? ' is-stale' : '') + '"><span class="gdr-dot"></span>'
+        + (stale ? '⚠️ 갱신 지연 · 마지막 ' + esc(gdrTimeText(updatedAt, false))
+                 : '실시간 · 마지막 갱신 ' + esc(gdrTimeText(updatedAt, true)))
+        + '</div>';
+
+      html += '<div class="gdr-grid" id="gdrGrid">';
+      for (var j = 0; j < bays.length; j++) {
+        var b = bays[j] || {};
+        var key = gdrStateKey(b.state);
+        var no = esc(String(b.no == null ? '' : b.no));
+        var stateTxt = String(b.state == null ? '' : b.state).trim();
+        if (!stateTxt) stateTxt = key === 'wait' ? '대기중' : key === 'use' ? '사용중' : key === 'off' ? '오프라인' : '-';
+        var remain = String(b.remain == null ? '' : b.remain).trim();
+        var end = String(b.end_time == null ? '' : b.end_time).trim();
+        var extra = '';
+        if (key === 'use' || key === 'other') {
+          if (remain && remain !== '-') extra += '<span class="gdr-remain">' + esc(remain) + '</span>';
+          if (end && end !== '-') extra += '<span class="gdr-end">~' + esc(end) + '</span>';
+        }
+        html += '<div class="gdr-bay is-' + key + '" data-no="' + no + '" data-state="' + esc(stateTxt) + '">'
+          + '<span class="gdr-no">' + no + '</span>'
+          + '<span class="gdr-state">' + esc(stateTxt) + '</span>' + extra + '</div>';
+      }
+      html += '</div>' + foot;
+      return html;
+    }
+
+    function renderGdr() {
+      var body = $('gdrBody');
+      if (!body) return;
+      body.innerHTML = buildGdrHTML();
+      var closeBtn = $('gdrClose');
+      if (closeBtn) closeBtn.addEventListener('click', closeSheets);
+      var refBtn = $('gdrRefresh');
+      if (refBtn) refBtn.addEventListener('click', function () { loadGdr(true); });
+    }
+
+    function loadGdr(fromButton) {
+      if (!HAS_SERVER || state.gdrLoading) return;
+      state.gdrLoading = true;
+      if (fromButton) {
+        var b = $('gdrRefresh');
+        if (b) { b.disabled = true; b.textContent = '불러오는 중…'; }
+      }
+      LessonCore.Backend.getGdrStatus().then(function (res) {
+        state.gdrLoading = false;
+        state.gdrError = '';
+        state.gdr = res || { ok: false };
+        var sheet = $('gdrSheet');
+        if (sheet && sheet.classList.contains('is-on')) renderGdr();
+      }, function (err) {
+        state.gdrLoading = false;
+        state.gdrError = (err && err.message) ? err.message : '네트워크 오류';
+        var sheet = $('gdrSheet');
+        if (sheet && sheet.classList.contains('is-on')) renderGdr();
+      });
+    }
+
+    function stopGdrTimer() {
+      if (gdrTimer) { clearInterval(gdrTimer); gdrTimer = null; }
+    }
+
+    function openGdrSheet() {
+      state.gdr = null;
+      state.gdrError = '';
+      state.gdrLoading = false;
+      renderGdr();
+      openSheet('gdrSheet');
+      loadGdr(false);
+      stopGdrTimer();
+      gdrTimer = setInterval(function () {
+        var sheet = $('gdrSheet');
+        if (!sheet || !sheet.classList.contains('is-on')) { stopGdrTimer(); return; }
+        if (document.hidden) return;
+        loadGdr(false);
+      }, GDR_REFRESH_MS);
     }
 
     function closeConfirm() {
@@ -2931,6 +3165,7 @@
       });
 
       $('exportBtn').addEventListener('click', exportBackup);
+      $('gdrBtn').addEventListener('click', openGdrSheet);
 
       document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { closeConfirm(); closeSheets(); }
@@ -3030,6 +3265,13 @@
           removeBlock: removeBlock,
           addBlockFromForm: addBlockFromForm,
           exportBackup: exportBackup,
+          openGdrSheet: openGdrSheet,
+          loadGdr: loadGdr,
+          renderGdr: renderGdr,
+          buildGdrHTML: buildGdrHTML,
+          isGdrTimerRunning: function () { return !!gdrTimer; },
+          GDR_REFRESH_MS: GDR_REFRESH_MS,
+          GDR_STALE_MS: GDR_STALE_MS,
           closeSheets: closeSheets,
           confirmDialog: confirmDialog,
           applyFresh: applyFresh,
