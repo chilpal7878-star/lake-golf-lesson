@@ -140,14 +140,6 @@
     .day-note.closure{background:var(--danger-soft);border-color:#F2CDCA;color:#8C2A22;}
     .day-note.closure b{font-weight:800;color:var(--danger);}
 
-    /* ── 1타임 / 2타임 ── */
-    .seg{display:flex;gap:6px;background:#E8ECE7;border-radius:13px;padding:4px;margin-bottom:12px;}
-    .seg-btn{flex:1;border:0;background:transparent;border-radius:10px;padding:8px 4px;font-size:13px;font-weight:800;
-      color:var(--ink-2);display:flex;align-items:center;justify-content:center;gap:5px;}
-    .seg-btn span{font-size:11px;font-weight:700;color:var(--muted);}
-    .seg-btn.is-on{background:#fff;color:var(--green);box-shadow:0 1px 3px rgba(0,0,0,.09);}
-    .seg-btn.is-on span{color:var(--green-2);}
-
     /* ── 시간표 ── */
     .grid{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;}
     .block-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px 8px;
@@ -180,7 +172,6 @@
     .slot.is-pick .slot-time.is-hour{color:var(--hour);}
     .slot.is-pick{background:var(--green-soft);box-shadow:inset 3px 0 0 var(--green);}
     .slot.is-pick .slot-action{background:var(--green);color:#fff;border-color:var(--green);}
-    .slot.is-no2 .slot-action{color:var(--muted);border-color:var(--line);background:#F3F5F3;}
     .slot:disabled{cursor:default;}
     .rest{display:flex;align-items:center;gap:10px;padding:9px 14px;background:#FAFBFA;border-bottom:1px solid var(--line);}
     .rest-line{flex:1;height:1px;background:repeating-linear-gradient(90deg,#CBD5CD 0 4px,transparent 4px 8px);}
@@ -243,6 +234,36 @@
     .summary-row:last-child{border-bottom:0;}
     .summary-row > span{color:var(--muted);flex:none;}
     .summary-row > strong{font-weight:800;text-align:right;}
+    #bkTime{font-variant-numeric:tabular-nums;letter-spacing:-.01em;}
+    #bkTime.bk-time-pending{color:var(--gold);}
+    /* 예약 확인 모달 — 수업 길이(1타임/2타임) 선택 */
+    .summary-row.dur-pick-row{display:block;padding:11px 12px;margin:0 -12px;border-bottom:0;border-radius:12px;
+      transition:background .15s,box-shadow .15s;}
+    .summary-row.dur-pick-row.is-pending{background:#FFFBF2;box-shadow:inset 0 0 0 1.5px var(--gold-line);}
+    .summary-row.dur-pick-row.is-alert{background:#FFF3F1;box-shadow:inset 0 0 0 1.5px #E7A9A2;}
+    .summary-row.dur-pick-row.is-shake{animation:durShake .42s ease;}
+    @keyframes durShake{0%,100%{transform:translateX(0);}20%{transform:translateX(-5px);}40%{transform:translateX(5px);}60%{transform:translateX(-3px);}80%{transform:translateX(3px);}}
+    .dur-pick-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;}
+    .dur-pick-head > span{color:var(--muted);font-size:13px;}
+    .dur-req{font-style:normal;font-size:11px;font-weight:800;color:var(--danger);background:var(--danger-soft);
+      border:1px solid #F2CDCA;border-radius:999px;padding:2px 8px;white-space:nowrap;letter-spacing:-.01em;line-height:1.35;}
+    .dur-choices{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+    .dur-opt{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;
+      padding:7px 6px;border:1.5px solid var(--green-line);border-radius:13px;background:#fff;color:var(--green);
+      font-size:14px;font-weight:800;letter-spacing:-.02em;line-height:1.25;min-width:0;
+      transition:background .15s,border-color .15s,box-shadow .15s,transform .05s;}
+    .dur-opt:hover:not(:disabled):not(.is-on){background:var(--green-soft);}
+    .dur-opt.is-on,.dur-opt.is-on:hover{background:var(--green);border-color:var(--green);color:#fff;box-shadow:0 6px 16px rgba(30,107,70,.24);}
+    .dur-opt:active:not(:disabled){transform:translateY(1px);}
+    .dur-opt:focus-visible{outline:3px solid rgba(30,107,70,.3);outline-offset:2px;}
+    .dur-opt-main{font-variant-numeric:tabular-nums;white-space:nowrap;}
+    .dur-opt-sub{font-size:10.5px;font-weight:800;color:#B4534B;line-height:1.2;letter-spacing:-.02em;white-space:nowrap;}
+    .dur-opt.is-on .dur-opt-sub{color:rgba(255,255,255,.9);}
+    .dur-opt.is-na,.dur-opt:disabled{background:#F1F3F1;border-color:#DDE3DD;border-style:dashed;color:#98A29A;
+      box-shadow:none;cursor:not-allowed;}
+    .dur-opt.is-na .dur-opt-sub,.dur-opt:disabled .dur-opt-sub{color:#B4534B;}
+    .dur-prompt{margin:8px 0 0;font-size:12px;font-weight:800;color:var(--gold);line-height:1.45;letter-spacing:-.01em;word-break:keep-all;}
+    .dur-prompt.is-alert{color:var(--danger);}
     .field{margin-bottom:12px;}
     .field label{display:block;font-size:12.5px;font-weight:800;margin-bottom:6px;color:var(--ink-2);}
     .field input{width:100%;height:50px;border:1px solid var(--line);border-radius:13px;padding:0 14px;
@@ -392,7 +413,6 @@
     </div>
 
     <nav class="day-tabs" id="dayTabs" aria-label="요일 선택"></nav>
-    <div id="durRow"></div>
 
     <main id="grid" class="grid" aria-live="polite">
       <div class="loading"><div class="spinner"></div>시간표를 불러오는 중…</div>
@@ -400,7 +420,7 @@
 
     <div class="help-box" aria-label="예약 이용 안내">
       <p class="help-box-title"><i>💡</i>예약 이용 안내</p>
-      <div class="help-item"><span class="help-key">예약·취소</span><span class="help-desc">시간 누르기 · 이름과 회원번호로 확인</span></div>
+      <div class="help-item"><span class="help-key">예약·취소</span><span class="help-desc">시간 누르기 → 예약 창에서 <b>1타임/2타임 선택</b> · 이름과 회원번호로 확인</span></div>
       <div class="help-item"><span class="help-key">횟수 제한</span><span class="help-desc">두 프로 합산 <b>하루 1회</b> (붙여서 최대 2타임·40분)</span></div>
       <div class="help-item"><span class="help-key">떨어져 예약</span><span class="help-desc"><b>불가</b> (예: 13:00 한 번 + 14:00 한 번)</span></div>
       <div class="help-item"><span class="help-key">공휴일</span><span class="help-desc">각 프로의 <b>토요일 시간표</b>로 운영</span></div>
@@ -444,7 +464,7 @@
     var HAS_SERVER = !!(typeof LessonCore !== 'undefined' && LessonCore && LessonCore.Backend);
 
     var state = {
-      data: null, pro: null, dayIndex: 0, duration: 1,
+      data: null, pro: null, dayIndex: 0,
       selected: null, loading: false, error: '',
       my: null, myLoading: false, myQuery: null,
       gdr: null, gdrLoading: false, gdrError: ''
@@ -479,6 +499,10 @@
     }
 
     function durationText(n) { return num(n) === 2 ? '40분 (2타임 연속)' : '20분 (1타임)'; }
+
+    /* 예약 확인 모달 — 수업 길이(1타임/2타임) 선택 안내 */
+    var DUR_PROMPT = '1타임(20분) 또는 2타임(40분)을 선택해 주세요.';
+    var DUR_TOAST = '수업 길이(1타임 또는 2타임)를 선택해 주세요.';
 
     /* 휴무 요일(0=일 … 6=토) → '월·일' 같은 글자 */
     function offDaysLabel(days) {
@@ -524,17 +548,17 @@
     }
 
     /* ────────────────────────── 시간표 그리기 ────────────────────────── */
-    function blockCapacity(day, blockIndex, duration) {
+    function blockCapacity(day, blockIndex) {
       var total = 0, open = 0;
       for (var i = 0; i < day.slots.length; i++) {
         var s = day.slots[i];
         if (s.b !== blockIndex) continue;
         total++;
-        if (s.s === 'open' && (num(duration) === 1 || s.two)) open++;
+        if (s.s === 'open') open++;
       }
       if (!total) return '';
       if (!open) return '예약 마감';
-      return num(duration) === 2 ? '2타임 가능 ' + open + '곳' : '예약 가능 ' + open + '칸';
+      return '예약 가능 ' + open + '칸';
     }
 
     function restAfter(day, time) {
@@ -560,11 +584,12 @@
       return '예약 가능';
     }
 
-    function slotHTML(day, s, i, duration, picked) {
+    /* 메인 시간표: 수업 길이 선택 없이 예약 가능한 칸은 모두 바로 누를 수 있습니다.
+       1타임/2타임 선택은 예약 확인 모달에서 합니다. */
+    function slotHTML(day, s, i, picked) {
       var cls = 'slot s-' + s.s;
       var pickedAt = picked.indexOf(s.t);
       if (pickedAt >= 0) cls += ' is-pick';
-      if (s.s === 'open' && num(duration) === 2 && !s.two) cls += ' is-no2';
       if (s.s === 'booked' && isPairNext(s)) cls += ' is-pair-b';
 
       var body = '';
@@ -580,18 +605,37 @@
         action = '<span class="slot-sub">마감</span>';
       } else {
         body = '<span class="slot-body"><span class="slot-name">예약 가능</span></span>';
-        if (num(duration) === 2 && !s.two) {
-          action = '<span class="slot-sub">2타임 불가</span>';
-        } else {
-          action = '<span class="slot-action">' + (pickedAt >= 0 ? '선택' : '예약') + '</span>';
-        }
+        action = '<span class="slot-action">' + (pickedAt >= 0 ? '선택' : '예약') + '</span>';
       }
 
       return '<button type="button" class="' + cls + '"' + (s.s === 'open' ? '' : ' disabled')
         + ' data-t="' + esc(s.t) + '" data-i="' + i + '"'
-        + (s.s === 'open' && num(duration) === 2 && !s.two ? ' data-two="0"' : '')
         + ' aria-label="' + esc(s.t) + ' ' + slotAria(s) + '">'
         + '<span class="slot-time' + (String(s.t).slice(-2) === '00' ? ' is-hour' : '') + '">' + esc(s.t) + '</span>' + body + action + '</button>';
+    }
+
+    /* 선택된 칸 시간 목록 — 모달에서 1타임/2타임을 고른 뒤 정해집니다 */
+    function selectedTimes(sel) {
+      if (!sel || !sel.t || !(sel.duration === 1 || sel.duration === 2)) return [];
+      var times = [sel.t];
+      if (sel.duration === 2) times.push(addMin(sel.t, SLOT));
+      return times;
+    }
+
+    /* 바로 다음 20분 칸까지 이어서 예약할 수 있는지 — app-core 의 s.two 와 같은 규칙
+       (같은 프로·같은 날, 다음 칸이 open, 휴게·마감·예약불가·지난 시간이 아님) */
+    function canPairFrom(time) {
+      var day = currentDay();
+      if (!day || !day.slots) return false;
+      var idx = -1;
+      for (var i = 0; i < day.slots.length; i++) if (day.slots[i].t === time) { idx = i; break; }
+      if (idx < 0) return false;
+      var cur = day.slots[idx];
+      if (cur.s !== 'open' || cur.two === false) return false;
+      if (restAfter(day, cur.t)) return false;
+      var next = idx + 1 < day.slots.length ? day.slots[idx + 1] : null;
+      if (!next || next.s !== 'open') return false;
+      return next.t === addMin(cur.t, SLOT);
     }
 
     function buildGridHTML(day, duration, selected, meta) {
@@ -610,7 +654,11 @@
       } else if (day.regularClosed && !openCnt) {
         heads = '<div class="day-note">정기휴무일(' + esc(offDaysLabel(day.offDays)) + ')입니다. 프로가 임시로 연 시간만 예약할 수 있습니다.</div>';
       }
-      var picked = (selected && selected.times) || [];
+      var picked = [];
+      if (selected && selected.t) {
+        if (selected.times && selected.times.length) picked = selected.times.slice();
+        else picked = selectedTimes(selected);
+      }
       var html = heads;
       var blockAt = -1;
       for (var i = 0; i < day.slots.length; i++) {
@@ -618,9 +666,9 @@
         if (s.b !== blockAt) {
           blockAt = s.b;
           html += '<div class="block-head"><span>' + esc((day.blocks && day.blocks[blockAt]) || '레슨') + '</span>'
-            + '<em>' + esc(blockCapacity(day, blockAt, duration)) + '</em></div>';
+            + '<em>' + esc(blockCapacity(day, blockAt)) + '</em></div>';
         }
-        html += slotHTML(day, s, i, duration, picked);
+        html += slotHTML(day, s, i, picked);
         var rest = restAfter(day, s.t);
         if (rest) html += restHTML(rest);
       }
@@ -682,13 +730,6 @@
       return html;
     }
 
-    function buildDurToggle(duration) {
-      return '<div class="seg">'
-        + '<button type="button" class="seg-btn' + (num(duration) === 1 ? ' is-on' : '') + '" data-dur="1">1타임 <span>20분</span></button>'
-        + '<button type="button" class="seg-btn' + (num(duration) === 2 ? ' is-on' : '') + '" data-dur="2">2타임 연속 <span>40분</span></button>'
-        + '</div>';
-    }
-
     /* ────────────────────────── 화면 갱신 ────────────────────────── */
     function renderAll() {
       if (!state.data) return;
@@ -700,7 +741,6 @@
       }
       $('proTabs').innerHTML = buildProTabs(state.data, state.pro, state.dayIndex);
       $('dayTabs').innerHTML = buildDayTabs(state.data, state.pro, state.dayIndex);
-      $('durRow').innerHTML = buildDurToggle(state.duration);
       $('weekLabel').textContent = state.data.week.label;
       $('weekSub').textContent = state.data.week.index === 0
         ? '이번 주 · 프로별 정기휴무 · 프로가 연 시간만 예약'
@@ -715,6 +755,7 @@
         if (noticeLine) $('policyNotice').innerHTML = '<span class="dot"></span><span>' + esc(noticeLine) + '</span>';
       }
       renderGrid();
+      refreshBookingSheetIfOpen();
     }
 
     function renderGrid() {
@@ -731,7 +772,7 @@
         el.innerHTML = '<div class="loading"><div class="spinner"></div>불러오는 중…</div>';
         return;
       }
-      el.innerHTML = buildGridHTML(currentDay(), state.duration, state.selected, currentMeta());
+      el.innerHTML = buildGridHTML(currentDay(), 1, state.selected, currentMeta());
     }
 
     /* ────────────────────────── 서버 호출 ────────────────────────── */
@@ -917,9 +958,8 @@
     function onSlotSelect(time) {
       var day = currentDay();
       if (!day) return;
-      var times = [time];
-      if (num(state.duration) === 2) times.push(addMin(time, SLOT));
-      state.selected = { t: time, times: times };
+      // 메인 시간표에서는 칸만 고르고, 1타임/2타임은 예약 확인 모달에서 명시적으로 선택합니다.
+      state.selected = { t: time, duration: null };
       renderGrid();
       openBookingSheet();
     }
@@ -928,11 +968,20 @@
       return '<div class="summary-row"><span>' + esc(label) + '</span><strong>' + esc(value) + '</strong></div>';
     }
 
+    /* 시간 칸 안내 — 선택 전에는 '(수업 길이 선택)', 고르면 '시작 ~ 끝' */
+    function bookingTimeText(sel) {
+      if (!sel || !sel.t) return '';
+      if (!(sel.duration === 1 || sel.duration === 2)) return sel.t + ' (수업 길이 선택)';
+      return sel.t + ' ~ ' + addMin(sel.t, sel.duration * SLOT);
+    }
+
     function openBookingSheet() {
       var meta = currentMeta(), sel = state.selected;
       if (!meta || !sel) return;
+      sel.duration = null;   // 모달을 열 때마다 항상 '선택 전' 상태로 시작
       var p = proOf(state.pro);
       var saved = loadMember();
+      var pairOk = canPairFrom(sel.t);
 
       $('bkBody').innerHTML = ''
         + '<p class="sheet-kicker">예약 확인</p>'
@@ -943,8 +992,18 @@
         + '<div class="summary">'
         + summaryRow('담당 프로', p.period + ' · ' + p.name + ' 프로')
         + summaryRow('날짜', meta.dateLabel + ' (' + meta.dow + ')')
-        + summaryRow('시간', rangeText(sel.times))
-        + summaryRow('수업 길이', durationText(sel.times.length))
+        + '<div class="summary-row"><span>시간</span><strong id="bkTime">' + esc(bookingTimeText(sel)) + '</strong></div>'
+        + '<div class="summary-row dur-pick-row is-pending" id="bkDurRow">'
+        +   '<div class="dur-pick-head"><span>수업 길이</span><em class="dur-req" id="bkDurReq">선택 필수</em></div>'
+        +   '<div class="dur-choices" id="bkDurChoices" role="group" aria-label="수업 길이 선택">'
+        +     '<button type="button" class="dur-opt" data-bkdur="1" aria-pressed="false"><span class="dur-opt-main">1타임 (20분)</span></button>'
+        +     '<button type="button" class="dur-opt' + (pairOk ? '' : ' is-na') + '" data-bkdur="2" aria-pressed="false"' + (pairOk ? '' : ' disabled') + '>'
+        +       '<span class="dur-opt-main">2타임 (40분)</span>'
+        +       '<span class="dur-opt-sub"' + (pairOk ? ' hidden' : '') + '>(다음 칸 불가)</span>'
+        +     '</button>'
+        +   '</div>'
+        +   '<p class="dur-prompt" id="bkDurPrompt">' + esc(DUR_PROMPT) + '</p>'
+        + '</div>'
         + '</div>'
         + '<div class="field" id="fName"><label for="bkName">회원 이름</label>'
         + '<input id="bkName" type="text" autocomplete="name" maxlength="20" placeholder="예: 김지훈" value="' + esc(saved.name) + '">'
@@ -953,15 +1012,114 @@
         + '<input id="bkLast4" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="4" placeholder="예: 6671" value="' + esc(saved.last4) + '">'
         + '<p class="err">회원번호 4자리를 입력해 주세요.</p></div>'
         + '<p class="hint">취소할 때 본인 확인에 쓰입니다. 예약 후 [내 예약]에서 같은 이름·회원번호로 조회하고 취소할 수 있습니다.</p>'
-        + (dailyLimitShort() ? '<p class="hint">한 회원은 두 프로 합산 <b>' + esc(dailyLimitShort()) + '</b>합니다. 떨어뜨려 두 번 예약은 되지 않고, 이어서 하려면 [내 예약]에서 취소한 뒤 [2타임 연속]으로 다시 예약해 주세요.</p>' : '')
+        + (dailyLimitShort() ? '<p class="hint">한 회원은 두 프로 합산 <b>' + esc(dailyLimitShort()) + '</b>합니다. 떨어뜨려 두 번 예약은 되지 않고, 이어서 하려면 [내 예약]에서 취소한 뒤 예약 창에서 [2타임 (40분)]을 선택해 주세요.</p>' : '')
         + '<p class="warn"><span>!</span><span><b>당일 취소는 1회 차감됩니다.</b> 일정을 확인하고 예약해 주세요.</span></p>'
-        + '<button type="button" class="btn-primary" id="bkSubmit">예약 확정</button>'
+        + '<button type="button" class="btn-primary" id="bkSubmit">예약하기</button>'
         + '<button type="button" class="btn-ghost" id="bkClose">닫기</button>';
 
       openSheet('bookingSheet');
+      syncBookingSheet();
+      $('bkDurChoices').addEventListener('click', function (e) {
+        var btn = closest(e.target, '[data-bkdur]');
+        if (!btn || btn.disabled || !state.selected) return;
+        var v = Number(btn.getAttribute('data-bkdur'));
+        if (v !== 1 && v !== 2) return;
+        if (v === 2 && !canPairFrom(state.selected.t)) return;
+        state.selected.duration = v;
+        clearDurationAlert();
+        syncBookingSheet();
+        renderGrid();
+      });
       $('bkSubmit').addEventListener('click', submitBooking);
       $('bkClose').addEventListener('click', closeSheets);
       if (!saved.name) setTimeout(function () { var el = $('bkName'); if (el) el.focus(); }, 240);
+    }
+
+    /* 모달의 수업 길이 선택 상태·시간·버튼 글자를 한 번에 맞춥니다 */
+    function syncBookingSheet() {
+      var sel = state.selected;
+      if (!sel || !$('bkDurRow')) return;
+      var pairOk = canPairFrom(sel.t);
+      if (!pairOk && sel.duration === 2) sel.duration = null;
+      var chosen = (sel.duration === 1 || sel.duration === 2) ? sel.duration : 0;
+
+      var timeEl = $('bkTime');
+      if (timeEl) {
+        timeEl.textContent = bookingTimeText(sel);
+        timeEl.className = chosen ? '' : 'bk-time-pending';
+      }
+
+      var row = $('bkDurRow');
+      if (row) row.classList.toggle('is-pending', !chosen);
+      var req = $('bkDurReq');
+      if (req) req.hidden = !!chosen;
+      var prompt = $('bkDurPrompt');
+      if (prompt) {
+        prompt.hidden = !!chosen;
+        prompt.classList.remove('is-alert');
+      }
+
+      var btns = document.querySelectorAll('#bkDurChoices [data-bkdur]');
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        var v = Number(b.getAttribute('data-bkdur'));
+        var on = chosen === v;
+        var na = (v === 2 && !pairOk);
+        b.classList.toggle('is-on', on);
+        b.classList.toggle('is-na', na);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        if (v === 2) {
+          b.disabled = na;
+          var sub = b.querySelector('.dur-opt-sub');
+          if (sub) sub.hidden = !na;
+        }
+      }
+
+      var submit = $('bkSubmit');
+      if (submit) {
+        submit.textContent = chosen === 1 ? '20분 예약하기'
+          : (chosen === 2 ? '40분 예약하기' : '예약하기');
+      }
+    }
+
+    function clearDurationAlert() {
+      var row = $('bkDurRow');
+      if (row) row.classList.remove('is-alert', 'is-shake');
+      var prompt = $('bkDurPrompt');
+      if (prompt) prompt.classList.remove('is-alert');
+    }
+
+    /* 수업 길이를 고르지 않고 예약하기를 누르면: 붉은 강조 + 안내 문구 + 토스트, 스크롤 */
+    function showDurationAlert() {
+      var row = $('bkDurRow');
+      var prompt = $('bkDurPrompt');
+      var req = $('bkDurReq');
+      if (row) {
+        row.classList.add('is-alert');
+        row.classList.remove('is-shake');
+        void row.offsetWidth;
+        row.classList.add('is-shake');
+        if (row.scrollIntoView) {
+          try { row.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+          catch (e) { row.scrollIntoView(); }
+        }
+      }
+      if (prompt) { prompt.hidden = false; prompt.classList.add('is-alert'); }
+      if (req) req.hidden = false;
+      toast(DUR_TOAST);
+      setTimeout(function () {
+        var r = $('bkDurRow');
+        if (r) r.classList.remove('is-shake');
+      }, 500);
+    }
+
+    /* 실시간 새로고침 중 모달이 열려 있으면 2타임 가능 여부 등만 조용히 다시 맞춤 */
+    function refreshBookingSheetIfOpen() {
+      var sheet = $('bookingSheet');
+      if (!sheet || !sheet.classList.contains('is-on') || !state.selected || !$('bkDurRow')) return;
+      var before = state.selected.duration;
+      syncBookingSheet();
+      if (before !== state.selected.duration) renderGrid();
     }
 
     function setFieldError(id, on) {
@@ -970,6 +1128,18 @@
     }
 
     function submitBooking() {
+      var sel = state.selected;
+      var chosen = sel && (sel.duration === 1 || sel.duration === 2) ? sel.duration : 0;
+      // 수업 길이를 고르지 않았으면 서버로 아무것도 보내지 않고 안내만 합니다 (프로그램적으로 눌러도 막힘).
+      if (!chosen) { showDurationAlert(); return; }
+      if (chosen === 2 && !canPairFrom(sel.t)) {
+        sel.duration = null;
+        syncBookingSheet();
+        renderGrid();
+        showDurationAlert();
+        return;
+      }
+
       var name = ($('bkName').value || '').replace(/\s+/g, ' ').trim();
       var last4 = digits($('bkLast4').value).slice(-4);
       var bad = false;
@@ -981,8 +1151,8 @@
       var payload = {
         pro: state.pro,
         date: meta.date,
-        time: state.selected.t,
-        duration: state.selected.times.length,
+        time: sel.t,
+        duration: chosen,
         name: name,
         last4: last4
       };
@@ -992,7 +1162,7 @@
 
       callServer('bookLesson', payload, function (res) {
         btn.disabled = false;
-        btn.textContent = '예약 확정';
+        syncBookingSheet();
         if (!res || !res.ok) {
           toast((res && res.message) || '예약에 실패했습니다. 잠시 후 다시 시도해 주세요.');
           if (res && (res.code === 'SLOT_TAKEN' || res.code === 'PAST_SLOT' || res.code === 'INVALID_DURATION' || res.code === 'INVALID_TIME'
@@ -1007,7 +1177,7 @@
         loadWeek(state.data ? state.data.week.start : '');
       }, function (err) {
         btn.disabled = false;
-        btn.textContent = '예약 확정';
+        syncBookingSheet();
         toast('통신 오류: ' + ((err && err.message) || err));
       });
     }
@@ -1411,21 +1581,9 @@
         renderAll();
       });
 
-      $('durRow').addEventListener('click', function (e) {
-        var btn = closest(e.target, '[data-dur]');
-        if (!btn) return;
-        state.duration = Number(btn.getAttribute('data-dur'));
-        state.selected = null;
-        renderAll();
-      });
-
       $('grid').addEventListener('click', function (e) {
         var btn = closest(e.target, '.slot');
         if (!btn || btn.disabled) return;
-        if (btn.getAttribute('data-two') === '0') {
-          toast('이 시간은 2타임 연속 예약이 불가합니다.\n휴게시간 직전이거나 그날 마지막 타임입니다. 1타임으로 예약해 주세요.');
-          return;
-        }
         onSlotSelect(btn.getAttribute('data-t'));
       });
 
@@ -1465,7 +1623,6 @@
         buildGridHTML: buildGridHTML,
         buildDayTabs: buildDayTabs,
         buildProTabs: buildProTabs,
-        buildDurToggle: buildDurToggle,
         slotHTML: slotHTML,
         blockCapacity: blockCapacity,
         rangeText: rangeText,
@@ -1474,6 +1631,11 @@
         toTime: toTime,
         durationText: durationText,
         dailyLimitShort: dailyLimitShort,
+        canPairFrom: canPairFrom,
+        bookingTimeText: bookingTimeText,
+        selectedTimes: selectedTimes,
+        DUR_PROMPT: DUR_PROMPT,
+        DUR_TOAST: DUR_TOAST,
         // 점검·디버깅용 (화면 동작 확인)
         internal: {
           state: state,
@@ -1482,7 +1644,9 @@
           renderGrid: renderGrid,
           goToday: goToday,
           updateTodayBtn: updateTodayBtn,
+          onSlotSelect: onSlotSelect,
           openBookingSheet: openBookingSheet,
+          syncBookingSheet: syncBookingSheet,
           submitBooking: submitBooking,
           openMySheet: openMySheet,
           renderMySheet: renderMySheet,
