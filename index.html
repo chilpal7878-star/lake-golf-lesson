@@ -209,11 +209,12 @@
       transition:opacity .2s;z-index:40;}
     .backdrop.is-on{opacity:1;pointer-events:auto;}
     .sheet{position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--card);
-      border-radius:22px 22px 0 0;box-shadow:0 -10px 44px rgba(15,25,19,.2);
+      border-radius:22px 22px 0 0;box-shadow:none;
       max-height:92vh;overflow-y:auto;-webkit-overflow-scrolling:touch;
-      transform:translateY(103%);transition:transform .26s cubic-bezier(.22,.82,.3,1);
+      transform:translateY(103%);transition:transform .26s cubic-bezier(.22,.82,.3,1),box-shadow .26s ease;
       padding:8px 18px calc(22px + env(safe-area-inset-bottom));}
-    .sheet.is-on{transform:translateY(0);}
+    /* 닫힌 시트는 화면 아래(translateY 103%)에 대기하므로 그림자를 켜 두면 위쪽으로 번져 화면 하단에 검은 그라데이션이 생김 → 열렸을 때만 그림자 */
+    .sheet.is-on{transform:translateY(0);box-shadow:0 -10px 44px rgba(15,25,19,.2);}
     @media (min-width:560px){
       .sheet{max-width:520px;left:50%;right:auto;width:520px;margin-left:-260px;transform:translateY(103%);}
       .sheet.is-on{transform:translateY(0);}
