@@ -16,6 +16,7 @@
       --dark:#17281F; --gold:#7A5A16; --gold-soft:#FBF3DF; --gold-line:#EFDFB5;
       --danger:#B3261E; --danger-soft:#FCEDEB;
       --hour:#DC2626;
+      --period-blue:#1D4ED8;     /* 오전·오후·저녁 구간 머리글 강조 (로열 블루) */
       --radius:16px;
       --shadow:0 1px 2px rgba(20,35,26,.05), 0 8px 22px rgba(20,35,26,.06);
     }
@@ -137,10 +138,15 @@
 
     /* ── 시간표 ── */
     .grid{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;}
-    .block-head{display:flex;align-items:center;justify-content:space-between;padding:10px 13px 7px;
-      background:#FAFBF9;border-bottom:1px solid var(--line);}
-    .block-head span{font-size:11px;font-weight:800;color:var(--green);letter-spacing:.06em;}
-    .block-head em{font-style:normal;font-size:10.5px;color:var(--muted);font-weight:700;}
+    /* 오전·오후·저녁 구간 머리글 — 굵고 크게, 로열 블루(#1D4ED8)로 강조 */
+    .block-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 14px 10px;
+      background:linear-gradient(90deg,#EAF1FE 0%,#F5F8FF 78%);border-bottom:1px solid #D6E2FB;}
+    .block-head span{font-size:18px;font-weight:900;color:var(--period-blue);letter-spacing:.02em;line-height:1.15;}
+    .block-head em{font-style:normal;font-size:11px;color:var(--muted);font-weight:700;}
+    @media (max-width:430px){
+      .block-head{padding:13px 14px 9px;}
+      .block-head span{font-size:16px;}
+    }
     .slot{display:flex;align-items:center;gap:9px;width:100%;border:0;border-bottom:1px solid var(--line);
       background:#fff;padding:0 13px;min-height:52px;text-align:left;font-size:15px;color:inherit;}
     .slot:last-child{border-bottom:0;}
