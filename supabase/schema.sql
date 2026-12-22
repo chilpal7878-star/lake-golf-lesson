@@ -41,6 +41,15 @@
 --    회원 사전 취소·관리자 취소는 복구(회원 당일 취소는 차감 유지, 관리자 취소는 당일도 복구).
 --    get_member_pass · admin_list_passes · admin_upsert_pass · admin_adjust_pass · admin_delete_pass,
 --    admin_book_lesson 에 p_deduct_pass(기본 true) 추가, admin_reschedule_lesson 은 차감 변화 없음.
+--  · v12(2026-12-22): 취소기록 삭제 시 레슨권 자동 복구 — public.cancellations 에
+--    pass_id bigint references public.lesson_passes(id) on delete set null · pass_deducted integer(기본 0) 추가.
+--    회원 당일 취소(cancel_lesson, same_day=true)는 차감이 그대로 남으므로 취소기록에 pass_id·pass_deducted
+--    (합계 차감 1·2회)를 기록하고, 회원 사전 취소·관리자 취소는 즉시 복구하므로 pass_id=null·pass_deducted=0 으로
+--    남겨 나중에 기록을 삭제해도 이중 복구되지 않습니다.
+--    admin_delete_cancellation 은 당일 취소 기록을 지우는 같은 트랜잭션에서 pass_id 가 있고 pass_deducted>0 이면
+--    pg_advisory_xact_lock('pass|'||pass_id) 안에서 lesson_passes.remaining_count 를 pass_deducted 만큼 복구하고
+--    passRefunded 를 돌려줍니다. trg_sync_lesson_passes 가 자동으로 rev 를 올려 화면도 갱신됩니다.
+--    레슨예약 앱 단독 동작입니다(회원관리 앱과 연동 없음).
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -187,6 +196,11 @@ alter table public.lesson_passes enable row level security;
 -- v11: 예약이 어느 레슨권에서 몇 회 차감했는지 기록 (기존 행은 null / 0 → 차감 없음)
 alter table public.bookings add column if not exists pass_id bigint references public.lesson_passes(id) on delete set null;
 alter table public.bookings add column if not exists pass_deducted integer not null default 0;
+
+-- v12: 취소기록이 어느 레슨권에서 몇 회 차감(유지)되었는지 기록 — 당일 취소 기록 삭제 시 자동 복구용
+-- (기존 행과 사전 취소·관리자 취소 행은 null / 0 → 삭제해도 복구 없음)
+alter table public.cancellations add column if not exists pass_id bigint references public.lesson_passes(id) on delete set null;
+alter table public.cancellations add column if not exists pass_deducted integer not null default 0;
 
 -- 프로 관리(public.pros)로 프로를 자유롭게 추가·수정할 수 있게 프로 ID 고정 체크를 풉니다.
 alter table public.bookings drop constraint if exists bookings_pro_id_check;
@@ -929,6 +943,7 @@ declare
   v_i int; v_n int; v_lo int; v_hi int;
   v_start text; v_last text; v_end text; v_first_name text; v_cnt int;
   v_refund_row record; v_refund_total int := 0;
+  v_pass_id bigint; v_pass_deducted int := 0;
 begin
   v_name := public.norm_name(p_payload->>'name');
   v_last4 := public.norm_last4(p_payload->>'last4');
@@ -988,6 +1003,9 @@ begin
   v_cnt := v_hi - v_lo + 1;
 
   -- v11: 회원 사전 취소(전날 자정 전)는 레슨권 차감분을 복구하고, 당일 취소는 차감을 그대로 둡니다.
+  -- v12: 당일 취소는 나중에 취소기록을 삭제할 때 복구할 수 있도록 차감이 남은 pass_id·pass_deducted(합계)를
+  --      취소기록에 적어 둡니다. 사전 취소는 이미 복구했으므로 pass_id=null·pass_deducted=0 으로 남기고,
+  --      기록을 나중에 삭제해도 이중 복구되지 않습니다.
   if not v_same_day then
     for v_refund_row in
       select b.pass_id, sum(b.pass_deducted)::int as amt
@@ -1005,6 +1023,19 @@ begin
        where lp.id = v_refund_row.pass_id;
       if found then v_refund_total := v_refund_total + v_refund_row.amt; end if;
     end loop;
+  else
+    select b.pass_id, coalesce(sum(b.pass_deducted), 0)::int
+      into v_pass_id, v_pass_deducted
+    from public.bookings b
+    where b.pro_id = v_pro and b.date = v_date
+      and b.time = any(v_times[v_lo:v_hi])
+      and b.last4 = v_last4
+      and public.name_key(b.name) = public.name_key(v_name)
+      and b.pass_id is not null and b.pass_deducted > 0
+    group by b.pass_id
+    order by sum(b.pass_deducted) desc
+    limit 1;
+    v_pass_deducted := coalesce(v_pass_deducted, 0);
   end if;
 
   delete from public.bookings b
@@ -1013,9 +1044,11 @@ begin
     and b.last4 = v_last4
     and public.name_key(b.name) = public.name_key(v_name);
 
-  insert into public.cancellations(date, dow, pro_id, time, slot_count, name, last4, cancelled_at, same_day)
+  insert into public.cancellations(date, dow, pro_id, time, slot_count, name, last4, cancelled_at, same_day, pass_id, pass_deducted)
   values (v_date, public.dow_label(v_date), v_pro, v_start || '~' || v_end, v_cnt,
-          v_first_name, v_last4, now(), v_same_day);
+          v_first_name, v_last4, now(), v_same_day,
+          case when v_same_day then v_pass_id else null end,
+          case when v_same_day then v_pass_deducted else 0 end);
 
   return jsonb_build_object(
     'ok', true,
@@ -1655,9 +1688,11 @@ begin
     and b.last4 = v_last4
     and public.name_key(b.name) = public.name_key(v_name);
 
-  insert into public.cancellations(date, dow, pro_id, time, slot_count, name, last4, cancelled_at, same_day)
+  -- v12: 관리자 취소는 위에서 이미 복구했으므로 pass_id=null·pass_deducted=0 으로 남깁니다
+  --      (나중에 이 취소기록을 삭제해도 레슨권이 다시 복구되지 않습니다).
+  insert into public.cancellations(date, dow, pro_id, time, slot_count, name, last4, cancelled_at, same_day, pass_id, pass_deducted)
   values (v_date, public.dow_label(v_date), v_pro, v_start || '~' || v_end, v_cnt,
-          v_names[v_lo], v_last4, now(), v_same_day);
+          v_names[v_lo], v_last4, now(), v_same_day, null, 0);
 
   return jsonb_build_object(
     'ok', true,
@@ -2106,12 +2141,18 @@ begin
   );
 end $$;
 
--- ── 관리자: 취소기록 삭제 (당일취소면 회원관리 앱의 차감도 자동 복구) ───────
+-- ── 관리자: 취소기록 삭제 (당일취소면 차감된 레슨권을 자동 복구) ─────────────
+-- · v12: 회원 당일 취소 기록(same_day=true)이 레슨권 차감(pass_id·pass_deducted)을 들고 있으면
+--   기록을 지우는 같은 트랜잭션에서 lesson_passes.remaining_count 를 pass_deducted 만큼 복구합니다.
+--   (레슨권 잠금 pass|id 안에서 total_count 를 넘지 않게 복구, trg_sync_lesson_passes 가 자동으로 rev 증가)
+-- · 회원 사전 취소·관리자 취소 기록은 pass_id=null·pass_deducted=0 이라 삭제해도 이중 복구되지 않습니다.
+-- · 레슨예약 앱 단독으로 동작합니다(회원관리 앱과 연동 없음).
 create or replace function public.admin_delete_cancellation(p_pin text, p_id bigint)
 returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_row public.cancellations;
+  v_refunded int := 0;
 begin
   if not public.admin_check_pin(p_pin) then
     return public.fail_json('UNAUTHORIZED', '비밀번호가 올바르지 않습니다.');
@@ -2122,10 +2163,24 @@ begin
     return public.fail_json('NOT_FOUND', '이미 삭제되었거나 없는 취소 기록입니다. 새로고침 후 다시 시도해 주세요.');
   end if;
 
+  -- v12: 당일 취소로 차감이 남아 있는 레슨권이 있으면 삭제와 함께 원자적으로 복구
+  if v_row.same_day and v_row.pass_id is not null and coalesce(v_row.pass_deducted, 0) > 0 then
+    perform pg_advisory_xact_lock(hashtext('pass|' || v_row.pass_id::text));
+    update public.lesson_passes lp
+       set remaining_count = least(lp.total_count, lp.remaining_count + v_row.pass_deducted),
+           updated_at = now()
+     where lp.id = v_row.pass_id;
+    if found then
+      v_refunded := v_row.pass_deducted;
+    end if;
+  end if;
+
   return jsonb_build_object(
     'ok', true,
-    'message', case when v_row.same_day
-      then '당일 취소 기록을 삭제했습니다. 회원관리의 레슨 차감도 함께 복구됩니다.'
+    'passRefunded', v_refunded,
+    'message', case
+      when v_refunded > 0 then '당일 취소 기록을 삭제하고 레슨권 ' || v_refunded || '회를 자동 복구했습니다.'
+      when v_row.same_day then '당일 취소 기록을 삭제했습니다. (연결된 차감 레슨권 없음)'
       else '취소 기록을 삭제했습니다.' end,
     'deleted', jsonb_build_object(
       'id', v_row.id,
@@ -2137,6 +2192,8 @@ begin
       'name', v_row.name,
       'last4', v_row.last4,
       'sameDay', v_row.same_day,
+      'passId', v_row.pass_id,
+      'passDeducted', v_row.pass_deducted,
       'cancelledAt', to_char(v_row.cancelled_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')
     )
   );
