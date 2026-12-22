@@ -222,20 +222,27 @@
     .sheet-grip{width:38px;height:4px;border-radius:2px;background:#DDE3DD;margin:2px auto 14px;}
     .sheet-kicker{margin:0;font-size:11.5px;font-weight:800;color:var(--green-2);letter-spacing:.04em;}
     .sheet-title{margin:2px 0 14px;font-size:19px;letter-spacing:-.025em;font-weight:800;}
-    /* 예약 확인 모달 제목 옆 — 레슨권 유효기간 붉은 안내 (세 줄) */
-    .bk-head{display:flex;align-items:center;justify-content:flex-start;gap:10px 32px;flex-wrap:wrap;margin:2px 0 14px;}
-    .bk-head .sheet-title{margin:0;}
-    .bk-valid-notice{display:flex;flex-direction:column;gap:2px;margin:0;color:#B3261E;
-      font-size:14.5px;font-weight:800;line-height:1.28;letter-spacing:-.02em;}
-    .bk-valid-notice span{display:block;white-space:nowrap;word-break:keep-all;}
+    /* 예약 확인 모달 제목 옆 — 레슨권 '이용 안내' (A4 안내문의 붉은 이용 안내 박스 스타일) */
+    .bk-head{display:flex;align-items:center;justify-content:flex-start;gap:10px 14px;flex-wrap:wrap;margin:2px 0 14px;}
+    .bk-head .sheet-title{margin:0;flex:none;}
+    .bk-notice{flex:1 1 300px;min-width:0;background:#FFF5F2;border:1.5px solid #B3261E;border-radius:12px;
+      padding:8px 10px 9px;box-shadow:0 1px 4px rgba(179,38,30,.13);}
+    .bk-notice-badge{display:inline-flex;align-items:center;gap:4px;background:#B3261E;color:#fff;border-radius:999px;
+      padding:2px 8px 2px 3px;font-size:11px;font-weight:900;letter-spacing:.02em;line-height:1.2;white-space:nowrap;}
+    .bk-notice-badge i{display:inline-flex;align-items:center;justify-content:center;width:13px;height:13px;border-radius:50%;
+      background:#fff;color:#B3261E;font-style:normal;font-size:10px;font-weight:900;line-height:1;padding-bottom:1px;}
+    .bk-notice-list{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;}
+    .bk-notice-list li{display:flex;align-items:flex-start;gap:6px;}
+    .bk-notice-list li::before{content:"";flex:0 0 auto;width:5px;height:5px;margin-top:6px;
+      border-radius:50%;background:#B3261E;box-shadow:0 0 0 1.5px rgba(179,38,30,.16);}
+    .bk-notice-list span{flex:1;min-width:0;font-size:12.5px;font-weight:900;color:#8E1610;line-height:1.35;
+      letter-spacing:-.02em;word-break:keep-all;overflow-wrap:anywhere;}
     @media (max-width:430px){
-      .bk-head{gap:8px 18px;}
-    }
-    @media (max-width:559px){
-      .bk-valid-notice{font-size:13.5px;}
-    }
-    @media (max-width:380px){
-      .bk-valid-notice{font-size:13px;}
+      .bk-head{gap:8px 14px;}
+      .bk-notice{padding:8px 8px 9px;}
+      .bk-notice-list li{gap:5px;}
+      .bk-notice-list li::before{margin-top:5px;}
+      .bk-notice-list span{font-size:11.5px;}
     }
     .summary{border:1px solid var(--line);border-radius:14px;padding:2px 14px;background:#FAFBF9;margin-bottom:14px;}
     .summary-row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px dashed var(--line);font-size:13px;}
@@ -1079,7 +1086,14 @@
         + '<p class="sheet-kicker">예약 확인</p>'
         + '<div class="bk-head">'
         + '<h2 class="sheet-title" id="bkTitle">' + esc(p.name) + ' 프로 레슨</h2>'
-        + '<p class="bk-valid-notice"><span>레슨권은 유효기간 내에서만 사용 가능</span><span>유효기간 이후 잔여 레슨권 사용 불가</span><span>패키지 상품은 이용권, 레슨권 사용기간 동일</span></p>'
+        + '<div class="bk-notice" role="note" aria-label="이용 안내">'
+        +   '<span class="bk-notice-badge"><i>!</i>이용 안내</span>'
+        +   '<ul class="bk-notice-list">'
+        +     '<li><span>레슨권은 유효기간 내에서만 사용 가능합니다.</span></li>'
+        +     '<li><span>유효기간 이후 잔여 레슨권은 사용할 수 없습니다.</span></li>'
+        +     '<li><span>패키지 상품의 이용권과 레슨권 사용 기간은 동일합니다.</span></li>'
+        +   '</ul>'
+        + '</div>'
         + '</div>'
         + '<div class="summary">'
         + summaryRow('담당 프로', p.period + ' · ' + p.name + ' 프로')
