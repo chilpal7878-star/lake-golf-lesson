@@ -170,7 +170,20 @@
     .spinner{width:22px;height:22px;border:2.5px solid #DCE5DE;border-top-color:var(--green);border-radius:50%;
       animation:spin .8s linear infinite;margin:0 auto 10px;}
     @keyframes spin{to{transform:rotate(360deg)}}
-    .footnote{margin:14px 3px 0;font-size:11.5px;color:var(--muted);line-height:1.65;}
+    /* ── 시간표 하단 안내 카드 (관리자 '시간표 사용 안내' 카드와 동일 스타일) ── */
+    .help-box{margin:14px 0 0;padding:10px 12px 11px;background:#F7F8F7;border:1px solid var(--line);
+      border-radius:12px;box-shadow:0 1px 2px rgba(20,35,26,.04);}
+    .help-box-title{display:flex;align-items:center;gap:5px;margin:0 0 7px;font-size:10.5px;font-weight:800;
+      letter-spacing:.05em;color:var(--green);}
+    .help-box-title i{font-style:normal;font-size:11px;line-height:1;}
+    .help-item{display:flex;align-items:baseline;gap:7px;padding:2px 0;font-size:11.5px;font-weight:600;
+      line-height:1.45;color:var(--ink-2);}
+    .help-key{flex:none;width:74px;text-align:center;font-size:10px;font-weight:800;color:var(--green);
+      background:var(--green-soft);border:1px solid var(--green-line);border-radius:6px;padding:2px 4px;
+      white-space:nowrap;line-height:1.3;}
+    .help-key.gray{color:#5C6B60;background:#EDF0EC;border-color:#DCE3DB;}
+    .help-desc{flex:1;min-width:0;word-break:keep-all;overflow-wrap:anywhere;}
+    .help-desc b{font-weight:800;color:var(--ink);}
 
     /* ── 바텀시트 ── */
     .backdrop{position:fixed;inset:0;background:rgba(15,25,19,.42);opacity:0;pointer-events:none;
@@ -293,16 +306,17 @@
       <div class="loading"><div class="spinner"></div>시간표를 불러오는 중…</div>
     </main>
 
-    <p class="footnote">
-      시간을 누르면 예약 창이 열립니다. 예약·취소는 이름과 연락처 뒷 4자리로 본인 확인을 합니다.<br>
-      한 회원은 두 프로 합산 <b>하루 1회(붙여서 최대 2타임·40분)만 예약 가능</b>합니다.<br>
-      붙여서 2타임은 예약 1회로 봅니다. 떨어뜨려 두 번(예: 13:00 한 번 + 14:00 한 번)은 예약할 수 없습니다.<br>
-      공휴일은 각 프로의 <b>토요일 시간표</b>로 운영합니다.<br>
-      프로마다 정해 둔 <b>휴무 요일</b>은 기본적으로 예약이 막혀 있고, 프로가 임시로 연 시간만 예약할 수 있습니다.<br>
-      정시(:00) 시각은 붉은색으로 표시됩니다.<br>
-      회색 <b>예약불가</b> 칸은 프로 사정으로 예약을 받지 않는 시간입니다.<br>
-      <b>휴장일</b>로 지정된 날은 모든 프로의 레슨을 운영하지 않습니다.
-    </p>
+    <div class="help-box" aria-label="예약 이용 안내">
+      <p class="help-box-title"><i>💡</i>예약 이용 안내</p>
+      <div class="help-item"><span class="help-key">예약·취소</span><span class="help-desc">시간 누르기 · 이름과 회원번호로 확인</span></div>
+      <div class="help-item"><span class="help-key">횟수 제한</span><span class="help-desc">두 프로 합산 <b>하루 1회</b> (붙여서 최대 2타임·40분)</span></div>
+      <div class="help-item"><span class="help-key">떨어져 예약</span><span class="help-desc"><b>불가</b> (예: 13:00 한 번 + 14:00 한 번)</span></div>
+      <div class="help-item"><span class="help-key">공휴일</span><span class="help-desc">각 프로의 <b>토요일 시간표</b>로 운영</span></div>
+      <div class="help-item"><span class="help-key">정기휴무</span><span class="help-desc">예약 불가 (임시로 연 시간만 예약 가능)</span></div>
+      <div class="help-item"><span class="help-key gray">회색 칸</span><span class="help-desc">프로 사정으로 예약 불가</span></div>
+      <div class="help-item"><span class="help-key">휴장일</span><span class="help-desc">모든 프로의 레슨을 운영하지 않음</span></div>
+      <div class="help-item"><span class="help-key">정시(:00)</span><span class="help-desc">붉은색으로 표시</span></div>
+    </div>
   </div>
 
   <div class="backdrop" id="backdrop"></div>
@@ -712,7 +726,7 @@
     }
 
     /* 내 예약 시트가 열려 있고 이미 조회한 결과가 있으면 결과만 조용히 새로고침
-       (이름·뒷자리 입력칸은 건드리지 않음) */
+       (이름·회원번호 입력칸은 건드리지 않음) */
     function refreshMySheetSilently() {
       var sheet = $('mySheet');
       if (!sheet || !sheet.classList.contains('is-on')) return;
@@ -834,10 +848,10 @@
         + '<div class="field" id="fName"><label for="bkName">회원 이름</label>'
         + '<input id="bkName" type="text" autocomplete="name" maxlength="20" placeholder="예: 김지훈" value="' + esc(saved.name) + '">'
         + '<p class="err">이름을 입력해 주세요.</p></div>'
-        + '<div class="field" id="fLast4"><label for="bkLast4">연락처 뒷 4자리</label>'
-        + '<input id="bkLast4" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="4" placeholder="예: 1234" value="' + esc(saved.last4) + '">'
-        + '<p class="err">숫자 4자리를 입력해 주세요.</p></div>'
-        + '<p class="hint">취소할 때 본인 확인에 쓰입니다. 예약 후 [내 예약]에서 같은 이름·뒷자리로 조회하고 취소할 수 있습니다.</p>'
+        + '<div class="field" id="fLast4"><label for="bkLast4">회원번호</label>'
+        + '<input id="bkLast4" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="4" placeholder="예: 6671" value="' + esc(saved.last4) + '">'
+        + '<p class="err">회원번호 4자리를 입력해 주세요.</p></div>'
+        + '<p class="hint">취소할 때 본인 확인에 쓰입니다. 예약 후 [내 예약]에서 같은 이름·회원번호로 조회하고 취소할 수 있습니다.</p>'
         + (dailyLimitShort() ? '<p class="hint">한 회원은 두 프로 합산 <b>' + esc(dailyLimitShort()) + '</b>합니다. 떨어뜨려 두 번 예약은 되지 않고, 이어서 하려면 [내 예약]에서 취소한 뒤 [2타임 연속]으로 다시 예약해 주세요.</p>' : '')
         + '<p class="warn"><span>!</span><span><b>당일 취소는 1회 차감됩니다.</b> 일정을 확인하고 예약해 주세요.</span></p>'
         + '<button type="button" class="btn-primary" id="bkSubmit">예약 확정</button>'
@@ -930,12 +944,12 @@
       $('myBody').innerHTML = ''
         + '<p class="sheet-kicker">내 예약</p>'
         + '<h2 class="sheet-title" id="myTitle">예약 조회 · 취소</h2>'
-        + '<p class="hint">예약할 때 입력한 이름과 연락처 뒷 4자리로 조회합니다.</p>'
+        + '<p class="hint">예약할 때 입력한 이름과 회원번호로 조회합니다.</p>'
         + '<p class="my-callnote">당일 시간 변경은 매장으로 전화해 주세요.</p>'
         + '<div class="field" id="fMyName"><label for="myName">회원 이름</label>'
         + '<input id="myName" type="text" maxlength="20" placeholder="예: 김지훈" value="' + esc(q.name) + '"></div>'
-        + '<div class="field" id="fMyLast4"><label for="myLast4">연락처 뒷 4자리</label>'
-        + '<input id="myLast4" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="예: 1234" value="' + esc(q.last4) + '"></div>'
+        + '<div class="field" id="fMyLast4"><label for="myLast4">회원번호</label>'
+        + '<input id="myLast4" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="예: 6671" value="' + esc(q.last4) + '"></div>'
         + '<button type="button" class="btn-primary" id="mySubmit">예약 조회</button>'
         + '<div id="myResult">' + renderMyResult() + '</div>'
         + '<button type="button" class="btn-ghost" id="myClose">닫기</button>';
@@ -958,7 +972,7 @@
       var html = '';
       if (!list.length) {
         html += '<div class="empty" style="padding:26px 6px"><b>앞으로의 예약이 없습니다</b>'
-          + '이름과 연락처 뒷 4자리를 다시 확인해 주세요.</div>';
+          + '이름과 회원번호를 다시 확인해 주세요.</div>';
       } else {
         html += '<p class="hint" style="margin:14px 0 8px">' + esc(list.length) + '건의 예약이 있습니다.</p>';
         for (var i = 0; i < list.length; i++) {
