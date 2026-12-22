@@ -796,6 +796,8 @@
     bookLesson: function (payload) { return rpc('book_lesson', { p_payload: payload }); },
     cancelLesson: function (payload) { return rpc('cancel_lesson', { p_payload: payload }); },
     getMyBookings: function (payload) { return rpc('get_my_bookings', { p_payload: payload }); },
+    /* GDR 타석 실시간 현황 (public.gdr_status — 매장 PC 확장이 올림) */
+    getGdrStatus: function () { return rpc('get_gdr_status', {}); },
     adminGetData: function (pin, weekStart) {
       return rpc('admin_get_data', { p_pin: pin, p_week_start: weekStart || '' }).then(function (raw) {
         if (!raw || !raw.ok) return raw;

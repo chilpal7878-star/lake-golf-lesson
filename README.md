@@ -19,7 +19,7 @@
 | `index.html` | 회원용 예약 화면 (모바일 최적화) |
 | `admin.html` | 관리자 화면 — 같은 주소에 `?mode=admin`, PIN `1004` · 하단 탭 `시간표 관리`·`예약불가 관리`·`휴장일`·`레슨횟수`·`취소기록`·`프로 관리` · 상단 `📥 엑셀 백업`(전체 예약·취소·차단·휴장일 CSV 내려받기) |
 | `app-core.js` | 공용 코어 — 시간표·예약 규칙 계산(기존 `Code.gs` 이식) + Supabase RPC 연결 |
-| `supabase/schema.sql` | 테이블 8개 · RPC 19개 · 권한 설정 (SQL Editor에 한 번에 붙여넣기) |
+| `supabase/schema.sql` | 테이블 9개 · RPC 22개 · 권한 설정 (SQL Editor에 한 번에 붙여넣기) |
 
 ## 구조
 
@@ -32,8 +32,10 @@
   - `admin_config` — 관리자 PIN·연동 키 (비공개, `admin_check_pin`·`lesson_sync_feed`로만 확인)
   - `pros` — 프로 목록과 기본 시간표(`weekday_blocks`·`saturday_blocks` jsonb, `off_days` 휴무 요일 jsonb, `active`·`sort_order`). 회원·관리자 화면의 프로 탭·시간표·통계·차단이 모두 여기서 동적으로 읽습니다.
   - `sync_state` — 자동 새로고침용 변경 번호(`rev`). `bookings`·`cancellations`·`blocked_slots`·`closures`·`pros`·`holidays` 가 바뀔 때마다 트리거(`bump_sync_rev`)가 `rev` 를 1 올리고, Realtime 공개 채널 `lesson-sync` 로 `{rev}` 브로드캐스트를 보냅니다(실패해도 저장은 그대로).
-- **RPC** (security definer, anon 실행 허용은 아래 19개만)
-  - 회원: `member_week`, `book_lesson`, `cancel_lesson`, `get_my_bookings` (`reschedule_lesson`은 비활성화 — 호출하면 `DISABLED`만 반환), `lesson_rev` (변경 번호)
+  - `gdr_status` (2026-12-22 v10) — GDR 16타석 실시간 현황. `id=1` 1행만 덮어쓰기(`bays` jsonb, `updated_at`, `updated_by`). 항목은 `{no, state, remain, end_time}` 4개 값뿐. 매장 PC 크롬 확장(`gdr-relay-extension/`)이 GM 플러스 [타석 현황] 표에서 타석 번호·상태·남은시간·예상종료시간만 읽어 `update_gdr_status`(PIN 필수)로 올리고, 회원 화면의 `타석 현황` 모달이 `get_gdr_status`로 읽어 보여 줍니다. `gdr_status` 변경은 `sync_state.rev`를 올리지 않고 Realtime `lesson-sync` 채널의 `gdr` 이벤트만 보냅니다.
+- **RPC** (security definer, anon 실행 허용은 아래 21개만)
+  - 회원: `member_week`, `book_lesson`, `cancel_lesson`, `get_my_bookings` (`reschedule_lesson`은 비활성화 — 호출하면 `DISABLED`만 반환), `lesson_rev` (변경 번호), `get_gdr_status` (GDR 타석 현황)
+  - 매장 PC 확장(PIN 확인): `update_gdr_status(p_pin, p_bays)` — PIN 확인 후 허용 키(`no`, `state`, `remain`, `end_time`)만 정제·저장(다른 키는 폐기), 최대 64타석
   - 관리자(PIN 확인): `admin_get_data`, `admin_export_all`, `admin_book_lesson`, `admin_cancel_lesson`, `admin_reschedule_lesson`, `admin_add_block`, `admin_remove_block`, `admin_add_closure`, `admin_delete_closure`, `admin_delete_cancellation`, `admin_save_pro`, `admin_delete_pro`
   - 회원관리 연동(연동 키 확인): `lesson_sync_feed` — 예약(1~2타임)·당일취소 목록을 돌려줍니다. `admin_config.sync_key` 값은 공개 저장소에 적지 않고 DB에만 넣습니다.
 - **시간 변경** (2026-12-21): **회원 셀프 시간 변경은 비활성화**했습니다 — 회원 `내 예약`은 조회·취소만 되고 `시간 변경` 버튼·패널은 없습니다. 모달 위쪽 안내 박스와 각 예약 카드의 `예약 취소` 버튼 왼쪽에 `당일 시간 변경은 매장으로 전화해 주세요.`가 붉은 글씨(`#DC2626`)로 보입니다. 남아 있는 호출도 `reschedule_lesson`이 `{ok:false, code:'DISABLED', message:'시간 변경은 담당 프로에게 직접 문의해 주세요.'}`를 반환합니다.

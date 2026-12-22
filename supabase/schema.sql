@@ -32,6 +32,9 @@
 --    closures.week_of_month (1~4 | -1=마지막 주) · day_of_week (0=일 … 6=토, EXTRACT(DOW)·JS getDay() 기준)
 --    열과 제약·유니크 인덱스를 추가하고, closure_for 우선순위를 once → monthly → monthly_weekday 로 확장합니다.
 --    admin_add_closure 가 repeat='monthly_weekday' 를 받아 week_of_month·day_of_week 를 검증·중복 확인합니다.
+--  · v10(2026-12-22): GDR 타석 실시간 현황 public.gdr_status (1행 덮어쓰기) + get_gdr_status() ·
+--    update_gdr_status(p_pin, p_bays). 매장 PC 크롬 확장이 타석 번호·상태·남은시간·예상종료시간
+--    4개 값만 올리고(다른 키는 폐기), 회원 화면 `타석 현황` 모달이 읽습니다. PIN 필수.
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -2186,6 +2189,86 @@ begin
   );
 end $$;
 
+-- ── v10(2026-12-22): GDR 16타석 실시간 현황 (public.gdr_status) ──────────────
+--  · 항상 1행(id=1)만 덮어쓰기. RLS 켜고 정책 없음 → RPC 로만 접근.
+--  · update_gdr_status 는 PIN(admin_check_pin)이 맞아야 하고, 각 타석 항목에서
+--    허용된 키(no·state·remain·end_time)만 정제해 저장합니다(회원명 등 다른 키는 폐기).
+create table if not exists public.gdr_status (
+  id int primary key check (id = 1),
+  bays jsonb not null default '[]'::jsonb,
+  updated_at timestamptz,
+  updated_by text not null default ''
+);
+insert into public.gdr_status(id, bays, updated_at, updated_by) values (1, '[]'::jsonb, null, '')
+  on conflict (id) do nothing;
+alter table public.gdr_status enable row level security;
+-- (정책 없음 → anon 직접 접근 불가. get_gdr_status·update_gdr_status RPC 로만)
+
+create or replace function public.get_gdr_status()
+returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object(
+    'ok', true,
+    'updated_at', (select updated_at from public.gdr_status where id = 1),
+    'bays', coalesce((select bays from public.gdr_status where id = 1), '[]'::jsonb)
+  );
+$$;
+
+create or replace function public.update_gdr_status(p_pin text, p_bays jsonb)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_clean jsonb;
+  v_count int;
+  v_now timestamptz := now();
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
+  end if;
+  if p_bays is null or jsonb_typeof(p_bays) <> 'array' then
+    return public.fail_json('INVALID', '타석 목록 형식이 올바르지 않습니다.');
+  end if;
+
+  -- 허용 키(no·state·remain·end_time)만 뽑아 정제. 최대 64타석, 타석 번호 1~64만 유지.
+  with raw as (
+    select elem, ord
+    from jsonb_array_elements(p_bays) with ordinality as t(elem, ord)
+    where jsonb_typeof(elem) = 'object'
+    order by ord
+    limit 64
+  ),
+  cleaned as (
+    select
+      nullif(regexp_replace(coalesce(elem->>'no', ''), '[^0-9]', '', 'g'), '')::int as no,
+      left(btrim(coalesce(elem->>'state', '')), 20) as state,
+      left(btrim(coalesce(elem->>'remain', '')), 20) as remain,
+      left(btrim(coalesce(elem->>'end_time', '')), 10) as end_time,
+      ord
+    from raw
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'no', no, 'state', state, 'remain', remain, 'end_time', end_time
+    ) order by no, ord), '[]'::jsonb),
+    count(*)::int
+  into v_clean, v_count
+  from cleaned
+  where no is not null and no between 1 and 64;
+
+  insert into public.gdr_status(id, bays, updated_at, updated_by)
+  values (1, v_clean, v_now, 'relay')
+  on conflict (id) do update
+    set bays = excluded.bays, updated_at = excluded.updated_at, updated_by = excluded.updated_by;
+
+  -- 기존 Realtime 공개 채널(lesson-sync)에 'gdr' 이벤트로 알림 — 실패해도 저장은 그대로.
+  begin
+    perform realtime.send(jsonb_build_object('updated_at', v_now, 'count', v_count), 'gdr', 'lesson-sync', false);
+  exception when others then
+    null;
+  end;
+
+  return jsonb_build_object('ok', true, 'updated_at', v_now, 'count', v_count);
+end $$;
+
 -- ── 권한: 아래 RPC 만 anon 에게 실행 허용 ────────────────────────────────────
 revoke all on function public.member_week(text) from public;
 revoke all on function public.book_lesson(jsonb) from public;
@@ -2206,6 +2289,8 @@ revoke all on function public.admin_delete_pro(text, text) from public;
 revoke all on function public.admin_reschedule_lesson(text, text, date, text, text) from public;
 revoke all on function public.lesson_sync_feed(text, date) from public;
 revoke all on function public.lesson_rev() from public;
+revoke all on function public.get_gdr_status() from public;
+revoke all on function public.update_gdr_status(text, jsonb) from public;
 
 grant execute on function public.member_week(text) to anon, authenticated;
 grant execute on function public.book_lesson(jsonb) to anon, authenticated;
@@ -2226,3 +2311,5 @@ grant execute on function public.admin_delete_pro(text, text) to anon, authentic
 grant execute on function public.admin_reschedule_lesson(text, text, date, text, text) to anon, authenticated;
 grant execute on function public.lesson_sync_feed(text, date) to anon, authenticated;
 grant execute on function public.lesson_rev() to anon, authenticated;
+grant execute on function public.get_gdr_status() to anon, authenticated;
+grant execute on function public.update_gdr_status(text, jsonb) to anon, authenticated;
