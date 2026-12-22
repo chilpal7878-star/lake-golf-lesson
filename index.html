@@ -371,6 +371,41 @@
     .confirm-actions .btn-ghost{margin:0;flex:1;}
     .confirm-actions .btn-primary{flex:1.2;}
 
+    /* ── 예약 최종 확인 모달 (예약 시트 위에 겹쳐 뜨는 카드) ── */
+    .final-confirm{position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;
+      padding:20px;background:rgba(15,25,19,.5);}
+    .final-confirm.is-on{display:flex;animation:fcFade .16s ease;}
+    @keyframes fcFade{from{opacity:0}to{opacity:1}}
+    .fc-card{background:#fff;border-radius:20px;padding:22px 20px 18px;width:100%;max-width:360px;
+      box-shadow:0 24px 60px rgba(0,0,0,.26);animation:fcPop .2s cubic-bezier(.22,.82,.3,1);}
+    @keyframes fcPop{from{transform:translateY(10px) scale(.97);opacity:0}to{transform:none;opacity:1}}
+    .fc-head{display:flex;flex-direction:column;align-items:center;gap:9px;margin-bottom:14px;text-align:center;}
+    .fc-icon{width:46px;height:46px;border-radius:50%;background:var(--green-soft);color:var(--green);
+      border:1.5px solid var(--green-line);display:grid;place-items:center;flex:none;}
+    .fc-title{margin:0;font-size:18px;font-weight:800;letter-spacing:-.025em;line-height:1.3;word-break:keep-all;}
+    .fc-rows{border:1px solid var(--green-line);border-radius:15px;background:#F7FBF8;padding:2px 14px;margin-bottom:12px;}
+    .fc-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;
+      border-bottom:1px dashed var(--line);}
+    .fc-row:last-child{border-bottom:0;}
+    .fc-k{flex:none;font-size:12.5px;font-weight:800;color:var(--muted);}
+    .fc-v{min-width:0;font-size:15.5px;font-weight:800;color:var(--ink);text-align:right;
+      letter-spacing:-.02em;line-height:1.35;font-variant-numeric:tabular-nums;word-break:keep-all;overflow-wrap:anywhere;}
+    .fc-hint{margin:0 0 14px;text-align:center;font-size:12.5px;font-weight:800;color:var(--green);
+      line-height:1.5;word-break:keep-all;}
+    .fc-actions{display:flex;gap:8px;align-items:stretch;}
+    .fc-actions .btn-ghost{flex:1;width:auto;height:50px;margin-top:0;border-radius:14px;font-size:15px;min-width:0;}
+    .fc-actions .btn-primary{flex:1.35;width:auto;height:50px;border-radius:14px;font-size:15.5px;min-width:0;padding:0 8px;
+      white-space:nowrap;}
+    @media (max-width:380px){
+      .final-confirm{padding:14px;}
+      .fc-card{padding:18px 15px 15px;}
+      .fc-title{font-size:17px;}
+      .fc-row{gap:10px;padding:10px 0;}
+      .fc-v{font-size:14.5px;}
+      .fc-actions .btn-ghost{font-size:14px;}
+      .fc-actions .btn-primary{font-size:14.5px;}
+    }
+
     /* ── 토스트 ── */
     .toast{position:fixed;left:50%;bottom:calc(26px + env(safe-area-inset-bottom));transform:translate(-50%,16px);
       background:#16261D;color:#fff;font-size:13px;font-weight:700;line-height:1.5;padding:12px 16px;border-radius:13px;
@@ -458,6 +493,10 @@
     <div class="confirm-card" id="confirmCard"></div>
   </div>
 
+  <div class="final-confirm" id="finalConfirm" role="dialog" aria-modal="true" aria-labelledby="fcTitle">
+    <div class="fc-card" id="fcCard"></div>
+  </div>
+
   <div class="toast" id="toast" role="status"></div>
 
   <script src="app-core.js?v=20261222c"></script>
@@ -505,6 +544,21 @@
     }
 
     function durationText(n) { return num(n) === 2 ? '40분 (2타임 연속)' : '20분 (1타임)'; }
+
+    /* 최종 확인 모달 — 날짜 '12월 23일 (수)', 시간 '09:00 ~ 09:20 (1타임 · 20분)' */
+    function confirmDateText(meta) {
+      var p = String((meta && meta.date) || '').split('-');
+      var m = Number(p[1]), d = Number(p[2]);
+      var dow = (meta && meta.dow) ? ' (' + meta.dow + ')' : '';
+      if (!m || !d) return ((meta && meta.dateLabel) || '') + dow;
+      return m + '월 ' + d + '일' + dow;
+    }
+
+    function confirmTimeText(t, duration) {
+      var d = num(duration) === 2 ? 2 : 1;
+      var mins = d * SLOT;
+      return t + ' ~ ' + addMin(t, mins) + ' (' + d + '타임 · ' + mins + '분)';
+    }
 
     /* 예약 확인 모달 — 수업 길이(1타임/2타임) 선택 안내 */
     var DUR_PROMPT = '1타임(20분) 또는 2타임(40분)을 선택해 주세요.';
@@ -1159,14 +1213,59 @@
         name: name,
         last4: last4
       };
-      var btn = $('bkSubmit');
-      btn.disabled = true;
-      btn.textContent = '예약하는 중…';
+      // 예약 시트는 그대로 두고, 카드형 최종 확인 모달을 한 번 더 띄웁니다.
+      openFinalConfirm(payload, meta, proOf(state.pro), name, last4);
+    }
+
+    /* ── 예약 최종 확인 모달 ── */
+    function openFinalConfirm(payload, meta, pro, name, last4) {
+      $('fcCard').innerHTML = ''
+        + '<div class="fc-head">'
+        + '<div class="fc-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none">'
+        + '<path d="M5 12.5l4.2 4.2L19 7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
+        + '</svg></div>'
+        + '<h2 class="fc-title" id="fcTitle">예약 내용을 한 번 더 확인해 주세요</h2>'
+        + '</div>'
+        + '<div class="fc-rows">'
+        + '<div class="fc-row"><span class="fc-k">프로</span><span class="fc-v">' + esc(pro.name) + ' 프로</span></div>'
+        + '<div class="fc-row"><span class="fc-k">날짜</span><span class="fc-v">' + esc(confirmDateText(meta)) + '</span></div>'
+        + '<div class="fc-row"><span class="fc-k">시간</span><span class="fc-v">' + esc(confirmTimeText(payload.time, payload.duration)) + '</span></div>'
+        + '<div class="fc-row"><span class="fc-k">예약자</span><span class="fc-v">' + esc(name) + ' (회원번호 ' + esc(last4) + ')</span></div>'
+        + '</div>'
+        + '<p class="fc-hint">아래 [최종 예약 확정] 버튼을 눌러야 예약이 완료됩니다.</p>'
+        + '<div class="fc-actions">'
+        + '<button type="button" class="btn-ghost" id="fcBack">다시 확인</button>'
+        + '<button type="button" class="btn-primary" id="fcGo">최종 예약 확정</button>'
+        + '</div>';
+      $('finalConfirm').classList.add('is-on');
+      $('fcBack').addEventListener('click', closeFinalConfirm);
+      $('fcGo').addEventListener('click', function () { doSubmitBooking(payload); });
+    }
+
+    /* 다시 확인 / Esc / 바깥 클릭 — 최종 확인 모달만 닫고 예약 시트·입력값은 그대로 둡니다 */
+    function closeFinalConfirm() {
+      var box = $('finalConfirm');
+      if (!box || !box.classList.contains('is-on')) return;
+      var go = $('fcGo');
+      if (go && go.disabled) return;   // 전송 중에는 닫지 않습니다
+      box.classList.remove('is-on');
+    }
+
+    function isFinalConfirmOpen() {
+      var box = $('finalConfirm');
+      return !!(box && box.classList.contains('is-on'));
+    }
+
+    function doSubmitBooking(payload) {
+      var go = $('fcGo');
+      if (go && go.disabled) return;
+      if (go) { go.disabled = true; go.textContent = '예약하는 중…'; }
 
       callServer('bookLesson', payload, function (res) {
-        btn.disabled = false;
-        syncBookingSheet();
+        if (go) { go.disabled = false; go.textContent = '최종 예약 확정'; }
         if (!res || !res.ok) {
+          closeFinalConfirm();
+          syncBookingSheet();
           toast((res && res.message) || '예약에 실패했습니다. 잠시 후 다시 시도해 주세요.');
           if (res && (res.code === 'SLOT_TAKEN' || res.code === 'PAST_SLOT' || res.code === 'INVALID_DURATION' || res.code === 'INVALID_TIME'
             || res.code === 'DAILY_LIMIT' || res.code === 'ADJACENT_BOOKING')) {
@@ -1175,11 +1274,12 @@
           }
           return;
         }
-        saveMember(name, last4);
+        closeFinalConfirm();
+        saveMember(payload.name, payload.last4);
         showSuccess(res.booked);
         loadWeek(state.data ? state.data.week.start : '');
       }, function (err) {
-        btn.disabled = false;
+        if (go) { go.disabled = false; go.textContent = '최종 예약 확정'; }
         syncBookingSheet();
         toast('통신 오류: ' + ((err && err.message) || err));
       });
@@ -1523,6 +1623,8 @@
       $('bookingSheet').classList.remove('is-on');
       $('mySheet').classList.remove('is-on');
       $('gdrSheet').classList.remove('is-on');
+      var fc = $('finalConfirm');
+      if (fc) fc.classList.remove('is-on');
       stopGdrTimer();
       document.body.style.overflow = '';
       if (state.selected) {
@@ -1601,8 +1703,16 @@
       $('btnMy').addEventListener('click', openMySheet);
       $('backdrop').addEventListener('click', closeSheets);
 
+      $('finalConfirm').addEventListener('click', function (e) {
+        if (e.target === $('finalConfirm')) closeFinalConfirm();   // 바깥(어두운 배경) 클릭 = 다시 확인
+      });
+
       document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape') { closeConfirm(); closeSheets(); }
+        if (e.key !== 'Escape') return;
+        // 최종 확인 모달이 떠 있으면 Esc 는 그 모달만 닫습니다 (예약 시트·입력값 유지)
+        if (isFinalConfirmOpen()) { closeFinalConfirm(); return; }
+        if ($('confirmBox').classList.contains('is-on')) { closeConfirm(); return; }
+        closeSheets();
       });
     }
 
@@ -1651,6 +1761,10 @@
           openBookingSheet: openBookingSheet,
           syncBookingSheet: syncBookingSheet,
           submitBooking: submitBooking,
+          openFinalConfirm: openFinalConfirm,
+          closeFinalConfirm: closeFinalConfirm,
+          isFinalConfirmOpen: isFinalConfirmOpen,
+          doSubmitBooking: doSubmitBooking,
           openMySheet: openMySheet,
           renderMySheet: renderMySheet,
           lookupMy: lookupMy,
