@@ -293,6 +293,10 @@
     /* 예약불가 관리 3분할 세그먼트 — 모바일 360~390px에서도 글씨가 한 줄로 들어가게 */
     #blockModeSeg .seg-btn{padding:8px 2px;letter-spacing:-.04em;white-space:nowrap;}
     @media (max-width:400px){#blockModeSeg .seg-btn{font-size:10.5px;padding:8px 1px;letter-spacing:-.05em;}}
+    /* 휴장일 반복 3분할 세그먼트(한번만 | 매월 날짜 | 매월 요일) — 한 줄 유지 */
+    #clRepeatSeg .seg-btn{padding:8px 2px;letter-spacing:-.03em;white-space:nowrap;}
+    @media (max-width:400px){#clRepeatSeg .seg-btn{font-size:11px;padding:8px 1px;letter-spacing:-.04em;}}
+    #clWeekdayRow .field select{background:#fff;}
 
     /* ── 예약된 칸: 시간 변경 (관리자 수동) ── */
     .rs-note{background:var(--gold-soft);border:1px solid var(--gold-line);color:var(--gold);border-radius:11px;
@@ -434,12 +438,12 @@
             <option value="all">전체</option>
           </select>
         </div>
-        <label class="check"><input type="checkbox" id="blkAllDay"> 종일 (그날 전부 막기)</label>
+        <label class="check"><input type="checkbox" id="blkAllDay"><span id="blkAllDayText">종일 (그날 전부 막기)</span></label>
         <div class="field-row">
           <div class="field"><label for="blkStart">시작</label><input id="blkStart" type="time" value=""></div>
           <div class="field"><label for="blkEnd">종료</label><input id="blkEnd" type="time" value=""></div>
         </div>
-        <p class="hint" style="margin-top:-3px">종료를 비우면 시작 시간부터 그날 끝까지 막힙니다. 한 칸만 막으려면 종료에 시작과 같은 시간을 넣으세요.</p>
+        <p class="hint" id="blkTimeHint" style="margin-top:-3px">종료를 비우면 시작 시간부터 그날 끝까지 막힙니다. 한 칸만 막으려면 종료에 시작과 같은 시간을 넣으세요.</p>
         <div class="field"><label for="blkReason">사유</label><input id="blkReason" type="text" maxlength="50" placeholder="예: 외부일정"></div>
         <button type="button" class="btn-outline" id="blkAdd">예약불가 추가</button>
       </div>
@@ -448,12 +452,35 @@
         <p class="hint" style="margin:0 2px 10px;font-size:11.5px;color:var(--muted);line-height:1.55">휴장일로 등록한 날은 <b>모든 프로</b>의 시간이 회원 화면에서 <b>'휴장일'</b>로 막히고 예약할 수 없습니다. 이미 잡아 둔 예약은 그대로 유지됩니다.</p>
         <div class="box" id="closureForm">
           <h3>휴장일 추가</h3>
-          <p class="hint">날짜를 고르고 그날 하루만인지, 매달 같은 날 반복인지 선택하세요.</p>
-          <div class="field"><label for="clDate">날짜</label><input id="clDate" type="date"></div>
+          <p class="hint">날짜를 고르고 그날 하루만인지, 매월 같은 날짜인지, 매월 몇 번째 주 무슨 요일인지 선택하세요.</p>
+          <div class="field" id="clDateField"><label for="clDate">날짜</label><input id="clDate" type="date"></div>
           <div class="field"><label>반복</label>
             <div class="seg" id="clRepeatSeg" style="margin-bottom:0">
               <button type="button" class="seg-btn is-on" data-clrepeat="once">한번만</button>
-              <button type="button" class="seg-btn" data-clrepeat="monthly">매달 반복</button>
+              <button type="button" class="seg-btn" data-clrepeat="monthly">매월 날짜</button>
+              <button type="button" class="seg-btn" data-clrepeat="monthly_weekday">매월 요일</button>
+            </div>
+          </div>
+          <div class="field-row" id="clWeekdayRow" hidden style="margin-top:9px">
+            <div class="field"><label for="clWeekOf">주차</label>
+              <select id="clWeekOf">
+                <option value="1">첫째 주</option>
+                <option value="2">둘째 주</option>
+                <option value="3">셋째 주</option>
+                <option value="4">넷째 주</option>
+                <option value="-1" selected>마지막 주</option>
+              </select>
+            </div>
+            <div class="field"><label for="clDow">요일</label>
+              <select id="clDow">
+                <option value="1">월</option>
+                <option value="2">화</option>
+                <option value="3" selected>수</option>
+                <option value="4">목</option>
+                <option value="5">금</option>
+                <option value="6">토</option>
+                <option value="0">일</option>
+              </select>
             </div>
           </div>
           <p class="hint" id="clRepeatNote" style="margin-top:6px">선택한 날짜 하루만 휴장일입니다.</p>
@@ -542,7 +569,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261222a"></script>
+  <script src="app-core.js?v=20261222b"></script>
   <script>
   (function () {
     'use strict';
@@ -556,7 +583,7 @@
       loading: false, error: '', cancelFilter: 'all', cancelPro: 'all', slot: null, sheetUrl: '',
       statsPro: 'all', statsMonth: '',   // 레슨횟수 탭: 프로 필터 · 선택한 달(YYYY-MM, 비우면 이번 달)
       blockMode: 'block',         // 'block' = 차단 추가 / 'open' = 정기휴무 임시 오픈 / 'closure' = 휴장일 설정
-      closureRepeat: 'once',      // 휴장일 설정: 'once' = 한번만 / 'monthly' = 매달 반복
+      closureRepeat: 'once',      // 휴장일 설정: 'once' = 한번만 / 'monthly' = 매월 날짜 / 'monthly_weekday' = 매월 요일
       proEditId: '',              // 프로 관리: 수정 중인 프로 id (빈 값 = 새 프로)
       rs: null                    // 예약된 칸 → 시간 변경 패널 상태
     };
@@ -1093,6 +1120,10 @@
       $('blkFormHint').innerHTML = isOpen
         ? '프로의 정기휴무일이나 막아 둔 시간을 <b>이 시간만</b> 엽니다. 저장하면 회원 화면에 바로 예약 가능으로 보입니다. (종일을 고르면 그날 전체)'
         : '그 날짜·프로의 시간을 회원 화면에서 회색 \'예약불가\'로 막습니다.';
+      if ($('blkAllDayText')) $('blkAllDayText').textContent = isOpen ? '종일 (그날 전부 열기)' : '종일 (그날 전부 막기)';
+      if ($('blkTimeHint')) $('blkTimeHint').textContent = isOpen
+        ? '종료를 비우면 시작 시간부터 그날 끝까지 열립니다. 한 칸만 열려면 종료에 시작과 같은 시간을 넣으세요.'
+        : '종료를 비우면 시작 시간부터 그날 끝까지 막힙니다. 한 칸만 막으려면 종료에 시작과 같은 시간을 넣으세요.';
       $('blkReason').placeholder = isOpen ? '예: 보강 (비워도 됨)' : '예: 외부일정';
       $('blkAdd').textContent = isOpen ? '임시 오픈 추가' : '예약불가 추가';
       $('blkAdd').className = isOpen ? 'btn-primary' : 'btn-outline';
@@ -1111,28 +1142,61 @@
       });
     }
 
-    /* ────────────────────────── 휴장일 설정 (v8) ────────────────────────── */
+    /* ────────────────────────── 휴장일 설정 (v8 · v9) ────────────────────────── */
+    var CLOSURE_WEEK_LABELS = { '1': '첫째 주', '2': '둘째 주', '3': '셋째 주', '4': '넷째 주', '-1': '마지막 주' };
+    var CLOSURE_DOW_CHARS = '일월화수목금토';
+
     function closureDow_(date) {
       var p = String(date || '').split('-');
       if (p.length < 3) return '';
       var d = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]))).getUTCDay();
-      return '일월화수목금토'.charAt(d);
+      return CLOSURE_DOW_CHARS.charAt(d);
+    }
+
+    function closurePad2_(n) { n = Number(n); return (n < 10 ? '0' : '') + n; }
+    function closureWeekLabel_(w) { return CLOSURE_WEEK_LABELS[String(w)] || ''; }
+    function closureDowName_(d) {
+      var n = Number(d);
+      return (n >= 0 && n <= 6 && d !== '' && d !== null && d !== undefined) ? CLOSURE_DOW_CHARS.charAt(n) : '';
+    }
+    function closureWeekdayTitle_(c) {
+      var w = closureWeekLabel_(c.weekOfMonth), d = closureDowName_(c.dayOfWeek);
+      return '매월 ' + (w || '') + ' ' + (d ? d + '요일' : '');
+    }
+    /** YYYY, M(1~12), weekOfMonth(1~4|-1), dayOfWeek(0~6) → 그 달의 실제 날짜 'YYYY-MM-DD' (없으면 '') */
+    function closureWeekdayDate_(y, m, wom, dow) {
+      y = Number(y); m = Number(m); wom = Number(wom); dow = Number(dow);
+      if (!(y > 1900 && m >= 1 && m <= 12 && dow >= 0 && dow <= 6)) return '';
+      var lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      var day = 0;
+      if (wom === -1) {
+        var lastDow = new Date(Date.UTC(y, m - 1, lastDay)).getUTCDay();
+        day = lastDay - ((lastDow - dow + 7) % 7);
+      } else if (wom >= 1 && wom <= 4) {
+        var firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+        day = 1 + ((dow - firstDow + 7) % 7) + (wom - 1) * 7;
+        if (day > lastDay) return '';
+      } else return '';
+      return y + '-' + closurePad2_(m) + '-' + closurePad2_(day);
     }
 
     function closureTitle_(c) {
+      if (c.repeat === 'monthly_weekday') return closureWeekdayTitle_(c);
       if (c.repeat === 'monthly') return '매월 ' + c.dayOfMonth + '일';
       var d = c.date || '';
       return d + (closureDow_(d) ? ' (' + closureDow_(d) + ')' : '');
     }
 
     function closureRepeatText_(c) {
-      return c.repeat === 'monthly' ? '매달 반복' : '한번만';
+      if (c.repeat === 'monthly_weekday') return '매월 요일';
+      if (c.repeat === 'monthly') return '매월 날짜';
+      return '한번만';
     }
 
     function closureCard(c) {
       return '<div class="card">'
         + '<div class="card-top"><strong>' + esc(closureTitle_(c)) + '</strong>'
-        + '<span class="tag' + (c.repeat === 'monthly' ? '' : ' dark') + '">' + esc(closureRepeatText_(c)) + '</span>'
+        + '<span class="tag' + (c.repeat === 'once' ? ' dark' : '') + '">' + esc(closureRepeatText_(c)) + '</span>'
         + '</div>'
         + '<div class="card-line">' + esc(c.reason || '휴장일') + '</div>'
         + '<div class="card-actions"><button type="button" class="link-danger" data-closuredel="' + esc(c.id) + '">삭제</button></div>'
@@ -1147,12 +1211,19 @@
       if ($('clDate') && !$('clDate').value && state.data && state.data.today) $('clDate').value = state.data.today;
       el.innerHTML = list.length
         ? list.map(closureCard).join('')
-        : '<div class="empty"><b>등록된 휴장일이 없습니다</b>위에서 날짜를 골라 한번만 또는 매달 반복 휴장일을 추가할 수 있습니다.</div>';
+        : '<div class="empty"><b>등록된 휴장일이 없습니다</b>위에서 날짜를 골라 한번만·매월 날짜·매월 요일 휴장일을 추가할 수 있습니다.</div>';
+      syncClosureFields_();
       updateClosureNote();
     }
 
+    function syncClosureFields_() {
+      var isWd = state.closureRepeat === 'monthly_weekday';
+      if ($('clDateField')) $('clDateField').hidden = isWd;
+      if ($('clWeekdayRow')) $('clWeekdayRow').hidden = !isWd;
+    }
+
     function setClosureRepeat(mode) {
-      state.closureRepeat = (mode === 'monthly') ? 'monthly' : 'once';
+      state.closureRepeat = (mode === 'monthly' || mode === 'monthly_weekday') ? mode : 'once';
       var seg = $('clRepeatSeg');
       if (seg) {
         var btns = seg.getElementsByTagName('button');
@@ -1160,27 +1231,52 @@
           btns[i].className = 'seg-btn' + (btns[i].getAttribute('data-clrepeat') === state.closureRepeat ? ' is-on' : '');
         }
       }
+      syncClosureFields_();
       updateClosureNote();
     }
 
     function updateClosureNote() {
       var note = $('clRepeatNote');
       if (!note) return;
-      if (state.closureRepeat === 'monthly') {
+      if (state.closureRepeat === 'monthly_weekday') {
+        var wom = Number($('clWeekOf') ? $('clWeekOf').value : -1);
+        var dow = Number($('clDow') ? $('clDow').value : 3);
+        var wl = closureWeekLabel_(wom), dn = closureDowName_(dow);
+        if (!wl || !dn) { note.textContent = '주차와 요일을 선택해 주세요.'; return; }
+        var today = (state.data && state.data.today) || '';
+        var tp = today.split('-');
+        var now = new Date();
+        var ty = Number(tp[0]) || now.getFullYear();
+        var tm = Number(tp[1]) || (now.getMonth() + 1);
+        var ny = tm === 12 ? ty + 1 : ty, nm = tm === 12 ? 1 : tm + 1;
+        var cur = closureWeekdayDate_(ty, tm, wom, dow);
+        var nxt = closureWeekdayDate_(ny, nm, wom, dow);
+        note.innerHTML = '매월 <b>' + wl + ' ' + dn + '요일</b>마다 휴장일로 자동 막힙니다 (이번 달: ' + esc(cur || '-') + ' · 다음 달: ' + esc(nxt || '-') + ')';
+      } else if (state.closureRepeat === 'monthly') {
         var d = $('clDate') ? $('clDate').value : '';
         var day = d ? Number(String(d).split('-')[2]) : 0;
         note.innerHTML = day
           ? '선택한 날짜의 <b>매월 ' + day + '일</b>마다 휴장일로 자동 막힙니다. (그 달에 없는 날은 해당 없음)'
-          : '<b>매달 반복</b>을 고르려면 먼저 날짜를 선택해 주세요. 선택한 날짜의 매월 같은 일마다 휴장일로 자동 막힙니다.';
+          : '<b>매월 날짜</b>를 고르려면 먼저 날짜를 선택해 주세요. 선택한 날짜의 매월 같은 일마다 휴장일로 자동 막힙니다.';
       } else {
         note.innerHTML = '선택한 날짜 하루만 휴장일입니다.';
       }
     }
 
     function addClosureFromForm() {
-      var date = $('clDate').value;
-      if (!date) { toast('날짜를 선택해 주세요.'); return; }
-      var payload = { date: date, repeat: state.closureRepeat, reason: $('clReason').value };
+      var payload = { repeat: state.closureRepeat, reason: $('clReason').value };
+      if (state.closureRepeat === 'monthly_weekday') {
+        var wom = Number($('clWeekOf') ? $('clWeekOf').value : NaN);
+        var dow = Number($('clDow') ? $('clDow').value : NaN);
+        if (!(wom === 1 || wom === 2 || wom === 3 || wom === 4 || wom === -1)) { toast('주차를 선택해 주세요.'); return; }
+        if (!(dow >= 0 && dow <= 6)) { toast('요일을 선택해 주세요.'); return; }
+        payload.week_of_month = wom;
+        payload.day_of_week = dow;
+      } else {
+        var date = $('clDate').value;
+        if (!date) { toast('날짜를 선택해 주세요.'); return; }
+        payload.date = date;
+      }
       var btn = $('clAdd');
       btn.disabled = true;
       btn.textContent = '추가 중…';
@@ -1225,7 +1321,8 @@
       var p = proOf(state.pro);
       if (!meta || !day || !day.closure) return;
       var c = day.closure;
-      var repeatText = c.repeat === 'monthly' ? '매월 ' + c.dayOfMonth + '일마다 반복' : '한 번만 (그 날 하루)';
+      var repeatText = c.repeat === 'monthly_weekday' ? closureWeekdayTitle_(c) + '마다 반복'
+        : (c.repeat === 'monthly' ? '매월 ' + c.dayOfMonth + '일마다 반복' : '한 번만 (그 날 하루)');
       $('slotBody').innerHTML = ''
         + '<p class="sheet-kicker">휴장일 · ' + esc(p.period) + ' ' + esc(p.name) + ' 프로</p>'
         + '<h2 class="sheet-title" id="slotTitle">' + esc(meta.dateLabel) + ' (' + esc(meta.dow) + ') ' + esc(t) + '</h2>'
@@ -2608,10 +2705,20 @@
       }
       for (i = 0; i < closures.length; i++) {
         r = closures[i];
-        var clTitle = r.repeat === 'monthly' ? '매월 ' + r.day_of_month + '일' : (r.date || '');
+        var clTitle, clRepeatLabel;
+        if (r.repeat === 'monthly_weekday') {
+          clTitle = '매월 ' + closureWeekLabel_(r.week_of_month) + ' ' + closureDowName_(r.day_of_week) + '요일';
+          clRepeatLabel = '매월 요일';
+        } else if (r.repeat === 'monthly') {
+          clTitle = '매월 ' + r.day_of_month + '일';
+          clRepeatLabel = '매월 날짜';
+        } else {
+          clTitle = r.date || '';
+          clRepeatLabel = '한번만';
+        }
         rows.push({ date: r.date || '', t: '', ord: 3, cells: [
           '휴장일', r.date || '', clTitle, '전체', '', '',
-          (r.repeat === 'monthly' ? '매달 반복' : '한번만'), r.reason || '휴장일', r.createdAt || ''
+          clRepeatLabel, r.reason || '휴장일', r.createdAt || ''
         ] });
       }
       rows.sort(function (a, b) {
@@ -2748,6 +2855,8 @@
         $('clDate').addEventListener('input', updateClosureNote);
         $('clDate').addEventListener('change', updateClosureNote);
       }
+      if ($('clWeekOf')) $('clWeekOf').addEventListener('change', updateClosureNote);
+      if ($('clDow')) $('clDow').addEventListener('change', updateClosureNote);
       if ($('clAdd')) $('clAdd').addEventListener('click', addClosureFromForm);
       if ($('closureList')) {
         $('closureList').addEventListener('click', function (e) {
@@ -2857,6 +2966,8 @@
         blockCard: blockCard,
         closureCard: closureCard,
         closureTitle: closureTitle_,
+        closureWeekdayDate: closureWeekdayDate_,
+        closureWeekdayTitle: closureWeekdayTitle_,
         cancelCard: cancelCard,
         blocksForSlot: blocksForSlot,
         bookingRange: bookingRange,

@@ -426,12 +426,20 @@
     return out;
   }
 
-  /* ────────────────────────── 휴장일 (closures, v8) ──────────────────────────
-   *  DB 응답(raw.closures) → 화면용 목록. repeat: 'once'(그 날 하루) | 'monthly'(매달 반복).
-   *  monthly 는 dayOfMonth(1~31)가 같고, 그 달에 없는 날(예: 2월 31일)이면 해당 없음(건너뜀). */
+  /* ────────────────────────── 휴장일 (closures, v8·v9) ──────────────────────────
+   *  DB 응답(raw.closures) → 화면용 목록.
+   *  repeat: 'once'(그 날 하루) | 'monthly'(매월 dayOfMonth 일) | 'monthly_weekday'(매월 N번째/마지막 주 요일).
+   *  monthly 는 dayOfMonth(1~31)가 같고, 그 달에 없는 날(예: 2월 31일)이면 해당 없음(건너뜀).
+   *  monthly_weekday 는 weekOfMonth(1~4, -1=마지막 주) · dayOfWeek(0=일 … 6=토, JS getDay() 기준). */
   function closureDayOf_(date) {
     var p = String(date || '').split('-');
     return Number(p[2]) || 0;
+  }
+
+  function closureInt_(v) {
+    if (v === null || v === undefined || v === '') return NaN;
+    var n = Number(v);
+    return (n === Math.floor(n)) ? n : NaN;
   }
 
   function normalizeClosures(list) {
@@ -439,31 +447,45 @@
     for (var i = 0; i < (list || []).length; i++) {
       var c = list[i] || {};
       var repeat = String(c.repeat != null ? c.repeat : (c.repeat_type != null ? c.repeat_type : 'once')).trim().toLowerCase();
-      if (repeat !== 'monthly') repeat = 'once';
+      if (repeat !== 'monthly' && repeat !== 'monthly_weekday') repeat = 'once';
       var date = normDate_(c.date);
       var dom = Number(c.day_of_month != null ? c.day_of_month : c.dayOfMonth);
+      var wom = closureInt_(c.week_of_month != null ? c.week_of_month : c.weekOfMonth);
+      var dow = closureInt_(c.day_of_week != null ? c.day_of_week : c.dayOfWeek);
       if (repeat === 'monthly') {
         if (!(dom >= 1 && dom <= 31) && date) dom = closureDayOf_(date);
         if (!(dom >= 1 && dom <= 31)) continue;
+      } else if (repeat === 'monthly_weekday') {
+        if (!(wom === 1 || wom === 2 || wom === 3 || wom === 4 || wom === -1)) continue;
+        if (!(dow >= 0 && dow <= 6)) continue;
       } else if (!date) continue;
       out.push({
         id: c.id,
         repeat: repeat,
-        date: date,
+        date: repeat === 'once' ? date : '',
         dayOfMonth: repeat === 'monthly' ? dom : 0,
+        weekOfMonth: repeat === 'monthly_weekday' ? wom : 0,
+        dayOfWeek: repeat === 'monthly_weekday' ? dow : -1,
         reason: String(c.reason == null ? '' : c.reason).trim(),
         createdAt: c.createdAt || ''
       });
     }
     out.sort(function (a, b) {
-      if (a.repeat !== b.repeat) return a.repeat === 'monthly' ? -1 : 1;
-      if (a.repeat === 'monthly') return a.dayOfMonth - b.dayOfMonth;
+      function grp(c) { return c.repeat === 'once' ? 2 : (c.repeat === 'monthly' ? 0 : 1); }
+      if (grp(a) !== grp(b)) return grp(a) - grp(b);
+      if (a.repeat === 'monthly' && b.repeat === 'monthly') return a.dayOfMonth - b.dayOfMonth;
+      if (a.repeat === 'monthly_weekday' && b.repeat === 'monthly_weekday') {
+        var aw = a.weekOfMonth === -1 ? 5 : a.weekOfMonth;
+        var bw = b.weekOfMonth === -1 ? 5 : b.weekOfMonth;
+        if (aw !== bw) return aw - bw;
+        return a.dayOfWeek - b.dayOfWeek;
+      }
       return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0);
     });
     return out;
   }
 
-  /** 그 날짜의 휴장일 (한번만 날짜 먼저, 없으면 매달 반복 dayOfMonth 일치) — 없으면 null */
+  /** 그 날짜의 휴장일 (한번만 → 매월 날짜 → 매월 요일) — 없으면 null */
   function closureFor_(closures, date) {
     if (!closures || !closures.length) return null;
     var d = normDate_(date);
@@ -475,6 +497,18 @@
     var day = closureDayOf_(d);
     for (i = 0; i < closures.length; i++) {
       if (closures[i].repeat === 'monthly' && closures[i].dayOfMonth === day) return closures[i];
+    }
+    var p = d.split('-');
+    var y = Number(p[0]), mo = Number(p[1]), dd = Number(p[2]);
+    if (!y || !mo || !dd) return null;
+    var dow = new Date(Date.UTC(y, mo - 1, dd)).getUTCDay();
+    var nth = Math.floor((dd - 1) / 7) + 1;                 // 그 달의 몇 번째 해당 요일인지 (1~5)
+    var isLast = new Date(Date.UTC(y, mo - 1, dd + 7)).getUTCMonth() !== (mo - 1); // +7일이 다음 달이면 마지막
+    for (i = 0; i < closures.length; i++) {
+      var c = closures[i];
+      if (c.repeat !== 'monthly_weekday' || c.dayOfWeek !== dow) continue;
+      if (c.weekOfMonth === -1) { if (isLast) return c; }
+      else if (c.weekOfMonth === nth) return c;
     }
     return null;
   }
@@ -594,7 +628,8 @@
       opened: openedAny,
       closure: closure ? {
         id: closure.id, repeat: closure.repeat, date: closure.date,
-        dayOfMonth: closure.dayOfMonth, reason: closure.reason,
+        dayOfMonth: closure.dayOfMonth, weekOfMonth: closure.weekOfMonth, dayOfWeek: closure.dayOfWeek,
+        reason: closure.reason,
         label: closureLabel_(closure)
       } : null,
       blocks: blockList.map(function (x) { return x.label; }),

@@ -28,6 +28,10 @@
 --    휴장일은 모든 프로 공통으로 막히고(이미 잡힌 예약은 유지), book_lesson·admin_book_lesson·
 --    admin_reschedule_lesson 은 HOLIDAY 로 거절합니다. admin_add_closure·admin_delete_closure 추가,
 --    member_week·admin_get_data·admin_export_all 응답에 closures 를 포함합니다.
+--  · v9(2026-12-22): 휴장일 'monthly_weekday'(매월 N번째/마지막 주 ○요일) 추가.
+--    closures.week_of_month (1~4 | -1=마지막 주) · day_of_week (0=일 … 6=토, EXTRACT(DOW)·JS getDay() 기준)
+--    열과 제약·유니크 인덱스를 추가하고, closure_for 우선순위를 once → monthly → monthly_weekday 로 확장합니다.
+--    admin_add_closure 가 repeat='monthly_weekday' 를 받아 week_of_month·day_of_week 를 검증·중복 확인합니다.
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -75,20 +79,43 @@ create index if not exists blocked_slots_date_idx on public.blocked_slots (date)
 
 -- v8: 휴장일 — 모든 프로 공통. 'once' 는 date 하루, 'monthly' 는 매달 day_of_month 일.
 -- (monthly 의 date 는 참고용 시작일로 남길 수 있습니다.)
+-- v9: 'monthly_weekday' — 매월 week_of_month(1~4 | -1=마지막 주)번째 day_of_week(0=일 … 6=토) 요일.
 create table if not exists public.closures (
   id bigint generated always as identity primary key,
-  repeat_type text not null check (repeat_type in ('once','monthly')),
+  repeat_type text not null check (repeat_type in ('once','monthly','monthly_weekday')),
   date date,
   day_of_month int check (day_of_month between 1 and 31),
+  week_of_month int check (week_of_month in (1,2,3,4,-1)),
+  day_of_week int check (day_of_week between 0 and 6),
   reason text not null default '',
   created_at timestamptz not null default now(),
   constraint closures_target_chk check (
-    (repeat_type = 'once' and date is not null and day_of_month is null)
-    or (repeat_type = 'monthly' and day_of_month is not null)
+    (repeat_type = 'once' and date is not null and day_of_month is null and week_of_month is null and day_of_week is null)
+    or (repeat_type = 'monthly' and day_of_month is not null and week_of_month is null and day_of_week is null)
+    or (repeat_type = 'monthly_weekday' and week_of_month in (1,2,3,4,-1) and day_of_week between 0 and 6 and day_of_month is null)
   )
 );
+-- v9 마이그레이션: 이미 있는 closures 테이블에 week_of_month · day_of_week 열과 새 제약을 반영합니다.
+-- (열 추가를 인덱스보다 먼저 해야 기존 테이블에서도 아래 유니크 인덱스가 만들어집니다.)
+alter table public.closures add column if not exists week_of_month int;
+alter table public.closures add column if not exists day_of_week int;
 create unique index if not exists closures_once_date_uidx on public.closures (date) where repeat_type = 'once';
 create unique index if not exists closures_monthly_day_uidx on public.closures (day_of_month) where repeat_type = 'monthly';
+create unique index if not exists closures_monthly_weekday_uidx on public.closures (week_of_month, day_of_week) where repeat_type = 'monthly_weekday';
+
+alter table public.closures drop constraint if exists closures_repeat_type_check;
+alter table public.closures add constraint closures_repeat_type_check
+  check (repeat_type in ('once','monthly','monthly_weekday'));
+alter table public.closures drop constraint if exists closures_week_of_month_check;
+alter table public.closures add constraint closures_week_of_month_check check (week_of_month in (1,2,3,4,-1));
+alter table public.closures drop constraint if exists closures_day_of_week_check;
+alter table public.closures add constraint closures_day_of_week_check check (day_of_week between 0 and 6);
+alter table public.closures drop constraint if exists closures_target_chk;
+alter table public.closures add constraint closures_target_chk check (
+  (repeat_type = 'once' and date is not null and day_of_month is null and week_of_month is null and day_of_week is null)
+  or (repeat_type = 'monthly' and day_of_month is not null and week_of_month is null and day_of_week is null)
+  or (repeat_type = 'monthly_weekday' and week_of_month in (1,2,3,4,-1) and day_of_week between 0 and 6 and day_of_month is null)
+);
 
 create table if not exists public.holidays (
   date date primary key,
@@ -539,29 +566,50 @@ language sql stable security definer set search_path = public, pg_temp as $$
       'repeat', c.repeat_type,
       'date', to_char(c.date, 'YYYY-MM-DD'),
       'day_of_month', c.day_of_month,
+      'week_of_month', c.week_of_month,
+      'day_of_week', c.day_of_week,
       'reason', c.reason,
       'createdAt', to_char(c.created_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')
-    ) order by case when c.repeat_type = 'monthly' then 0 else 1 end,
+    ) order by case when c.repeat_type in ('monthly','monthly_weekday') then 0 else 1 end,
+             c.repeat_type, c.week_of_month nulls last, c.day_of_week nulls last,
              c.day_of_month nulls last, c.date nulls last, c.id), '[]'::jsonb)
   from public.closures c
 $$;
 
--- 그 날짜의 휴장일 → {id, repeat, date, day_of_month, reason} 또는 null.
--- 한번만(once) 날짜가 먼저, 없으면 매달 반복(monthly)의 day_of_month 가 그 달 며칠과 같은지 봅니다.
+-- 그 날짜의 휴장일 → {id, repeat, date, day_of_month, week_of_month, day_of_week, reason} 또는 null.
+-- 우선순위 1) 한번만(once) 날짜  2) 매달 날짜(monthly) day_of_month
+--          3) 매월 요일(monthly_weekday) — 그 날짜의 요일이 day_of_week 와 같고,
+--             week_of_month=-1 이면 그 달의 마지막 해당 요일(p_date+7 이 다음 달),
+--             week_of_month=1~4 이면 그 달의 N번째 해당 요일.
 -- (31일 반복은 31일이 있는 달에만 일치 — 2월에는 말일로 옮기지 않고 건너뜁니다.)
 create or replace function public.closure_for(p_date date)
 returns jsonb
 language sql stable security definer set search_path = public, pg_temp as $$
   select coalesce(
     (select jsonb_build_object('id', c.id, 'repeat', c.repeat_type,
-        'date', to_char(c.date, 'YYYY-MM-DD'), 'day_of_month', c.day_of_month, 'reason', c.reason)
+        'date', to_char(c.date, 'YYYY-MM-DD'), 'day_of_month', c.day_of_month,
+        'week_of_month', c.week_of_month, 'day_of_week', c.day_of_week, 'reason', c.reason)
        from public.closures c
       where c.repeat_type = 'once' and c.date = p_date
       order by c.id limit 1),
     (select jsonb_build_object('id', c.id, 'repeat', c.repeat_type,
-        'date', to_char(c.date, 'YYYY-MM-DD'), 'day_of_month', c.day_of_month, 'reason', c.reason)
+        'date', to_char(c.date, 'YYYY-MM-DD'), 'day_of_month', c.day_of_month,
+        'week_of_month', c.week_of_month, 'day_of_week', c.day_of_week, 'reason', c.reason)
        from public.closures c
       where c.repeat_type = 'monthly' and c.day_of_month = extract(day from p_date)::int
+      order by c.id limit 1),
+    (select jsonb_build_object('id', c.id, 'repeat', c.repeat_type,
+        'date', to_char(c.date, 'YYYY-MM-DD'), 'day_of_month', c.day_of_month,
+        'week_of_month', c.week_of_month, 'day_of_week', c.day_of_week, 'reason', c.reason)
+       from public.closures c
+      where c.repeat_type = 'monthly_weekday'
+        and c.day_of_week = extract(dow from p_date)::int
+        and (
+          (c.week_of_month = -1
+             and extract(month from (p_date + 7)) <> extract(month from p_date))
+          or (c.week_of_month in (1,2,3,4)
+             and (((extract(day from p_date)::int - 1) / 7) + 1) = c.week_of_month)
+        )
       order by c.id limit 1)
   )
 $$;
@@ -1712,32 +1760,83 @@ begin
       else '차단을 해제했습니다.' end);
 end $$;
 
--- ── 관리자: 휴장일 추가 (한번만 · 매달 반복) ────────────────────────────────
--- p_payload: {date:'YYYY-MM-DD', repeat:'once'|'monthly', reason:''}
+-- ── 관리자: 휴장일 추가 (한번만 · 매월 날짜 · 매월 요일) ──────────────────
+-- p_payload: {date:'YYYY-MM-DD', repeat:'once'|'monthly'|'monthly_weekday', reason:'',
+--             week_of_month: 1~4 | -1(마지막 주), day_of_week: 0(일)~6(토)}
 --  · once: 그 날짜 하루 휴장. 같은 날짜가 이미 있으면 DUPLICATE.
 --  · monthly: date 의 일(day)을 day_of_month 로 저장해 매달 그 일마다 휴장. 이미 있으면 DUPLICATE.
+--  · monthly_weekday: 매월 week_of_month 번째 day_of_week 요일. (week_of_month, day_of_week) 중복이면 DUPLICATE.
 create or replace function public.admin_add_closure(p_pin text, p_payload jsonb)
 returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_date date; v_date_s text; v_repeat text; v_reason text;
-  v_day int; v_id bigint; v_dup boolean;
+  v_day int; v_wom int; v_dow int; v_id bigint; v_dup boolean;
+  v_wom_txt text; v_dow_txt text; v_wom_label text; v_dow_label text;
 begin
   if not public.admin_check_pin(p_pin) then
     return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
   end if;
 
-  v_date := public.norm_date(p_payload->>'date');
-  if v_date is null then return public.fail_json('INVALID_DATE', '날짜를 선택해 주세요.'); end if;
-
   v_repeat := lower(btrim(coalesce(p_payload->>'repeat', '')));
   if v_repeat = '' then v_repeat := 'once'; end if;
-  if v_repeat not in ('once', 'monthly') then
-    return public.fail_json('INVALID_REPEAT', '반복은 한번만 또는 매달 반복 중에서 선택해 주세요.');
+  if v_repeat not in ('once', 'monthly', 'monthly_weekday') then
+    return public.fail_json('INVALID_REPEAT', '반복은 한번만 · 매월 날짜 · 매월 요일 중에서 선택해 주세요.');
   end if;
 
   v_reason := btrim(regexp_replace(coalesce(p_payload->>'reason', ''), '\s+', ' ', 'g'));
   if char_length(v_reason) > 60 then return public.fail_json('INVALID_REASON', '사유는 60자 이내로 입력해 주세요.'); end if;
+
+  if v_repeat = 'monthly_weekday' then
+    -- 주차: 1~4 또는 -1(마지막 주)
+    v_wom_txt := btrim(coalesce(p_payload->>'week_of_month', ''));
+    if v_wom_txt = '' then
+      return public.fail_json('INVALID_WEEK', '몇 번째 주인지 선택해 주세요. (1~4 또는 -1=마지막 주)');
+    end if;
+    if v_wom_txt !~ '^-?[0-9]{1,2}$' then
+      return public.fail_json('INVALID_WEEK', '주차는 1~4 또는 -1(마지막 주)만 선택할 수 있습니다.');
+    end if;
+    v_wom := v_wom_txt::int;
+    if v_wom not in (1, 2, 3, 4, -1) then
+      return public.fail_json('INVALID_WEEK', '주차는 1~4 또는 -1(마지막 주)만 선택할 수 있습니다.');
+    end if;
+    -- 요일: 0=일 … 6=토 (Postgres EXTRACT(DOW) · JS getDay() 와 같은 기준)
+    v_dow_txt := btrim(coalesce(p_payload->>'day_of_week', ''));
+    if v_dow_txt = '' then
+      return public.fail_json('INVALID_DOW', '요일을 선택해 주세요. (0=일 … 6=토)');
+    end if;
+    if v_dow_txt !~ '^[0-6]$' then
+      return public.fail_json('INVALID_DOW', '요일은 0(일)~6(토) 중에서 선택해 주세요.');
+    end if;
+    v_dow := v_dow_txt::int;
+
+    v_wom_label := case v_wom when -1 then '마지막 주' when 1 then '첫째 주' when 2 then '둘째 주' when 3 then '셋째 주' when 4 then '넷째 주' end;
+    v_dow_label := (array['일','월','화','수','목','금','토'])[v_dow + 1];
+
+    select exists(select 1 from public.closures c
+      where c.repeat_type = 'monthly_weekday' and c.week_of_month = v_wom and c.day_of_week = v_dow) into v_dup;
+    if v_dup then
+      return public.fail_json('DUPLICATE', '매월 ' || v_wom_label || ' ' || v_dow_label || '요일은 이미 휴장일로 등록되어 있습니다.');
+    end if;
+    begin
+      insert into public.closures(repeat_type, date, day_of_month, week_of_month, day_of_week, reason)
+      values ('monthly_weekday', null, null, v_wom, v_dow, v_reason) returning id into v_id;
+    exception when unique_violation then
+      return public.fail_json('DUPLICATE', '매월 ' || v_wom_label || ' ' || v_dow_label || '요일은 이미 휴장일로 등록되어 있습니다.');
+    end;
+
+    return jsonb_build_object(
+      'ok', true,
+      'message', '매월 ' || v_wom_label || ' ' || v_dow_label || '요일을 휴장일로 추가했습니다.',
+      'closure', jsonb_build_object(
+        'id', v_id, 'repeat', 'monthly_weekday', 'date', null,
+        'day_of_month', null, 'week_of_month', v_wom, 'day_of_week', v_dow, 'reason', v_reason
+      )
+    );
+  end if;
+
+  v_date := public.norm_date(p_payload->>'date');
+  if v_date is null then return public.fail_json('INVALID_DATE', '날짜를 선택해 주세요.'); end if;
 
   v_date_s := to_char(v_date, 'YYYY-MM-DD');
   v_day := extract(day from v_date)::int;
@@ -1774,6 +1873,7 @@ begin
     'closure', jsonb_build_object(
       'id', v_id, 'repeat', v_repeat, 'date', v_date_s,
       'day_of_month', case when v_repeat = 'monthly' then v_day else null end,
+      'week_of_month', null, 'day_of_week', null,
       'reason', v_reason
     )
   );
@@ -1796,12 +1896,16 @@ begin
 
   return jsonb_build_object(
     'ok', true,
-    'message', case when v_row.repeat_type = 'monthly'
-      then '매월 ' || v_row.day_of_month || '일 휴장일을 삭제했습니다.'
+    'message', case v_row.repeat_type
+      when 'monthly' then '매월 ' || v_row.day_of_month || '일 휴장일을 삭제했습니다.'
+      when 'monthly_weekday' then '매월 '
+        || case v_row.week_of_month when -1 then '마지막 주' when 1 then '첫째 주' when 2 then '둘째 주' when 3 then '셋째 주' when 4 then '넷째 주' else v_row.week_of_month::text || '째 주' end
+        || ' ' || (array['일','월','화','수','목','금','토'])[coalesce(v_row.day_of_week, 0) + 1] || '요일 휴장일을 삭제했습니다.'
       else public.short_date(v_row.date) || ' 휴장일을 삭제했습니다.' end,
     'deleted', jsonb_build_object(
       'id', v_row.id, 'repeat', v_row.repeat_type,
-      'date', to_char(v_row.date, 'YYYY-MM-DD'), 'day_of_month', v_row.day_of_month, 'reason', v_row.reason
+      'date', to_char(v_row.date, 'YYYY-MM-DD'), 'day_of_month', v_row.day_of_month,
+      'week_of_month', v_row.week_of_month, 'day_of_week', v_row.day_of_week, 'reason', v_row.reason
     )
   );
 end $$;
