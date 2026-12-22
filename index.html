@@ -1054,10 +1054,7 @@
       var req = $('bkDurReq');
       if (req) req.hidden = !!chosen;
       var prompt = $('bkDurPrompt');
-      if (prompt) {
-        prompt.hidden = !!chosen;
-        prompt.classList.remove('is-alert');
-      }
+      if (prompt) prompt.hidden = !!chosen;
 
       var btns = document.querySelectorAll('#bkDurChoices [data-bkdur]');
       for (var i = 0; i < btns.length; i++) {
