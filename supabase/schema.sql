@@ -71,6 +71,12 @@
 --    book_lesson·admin_book_lesson 의 v_date < start_date 차단도 제거(같은 트랜잭션 안에서 p_date <= end_date 와
 --    remaining_count >= duration 을 그대로 잠금 확인). 회원 화면 최종 확인 모달도 시작전 레슨권을 허용하고
 --    '(시작일 전 미리 사용)' 안내를 작게 표시합니다.
+--  · v15(2026-12-24): 좌타 표시 — public.lesson_passes.is_left_handed boolean not null default false 추가.
+--    admin_upsert_pass 에 p_is_left_handed(기본 false) 를 추가해 레슨권 등록·수정 시 저장합니다.
+--    회원의 레슨권 중 is_left_handed = true 가 하나라도 있으면 그 회원은 좌타(member_is_left_handed).
+--    member_week·get_my_bookings·admin_get_data·admin_export_all 의 예약·취소 항목과
+--    pass_to_json(레슨권)에 boolean is_left_handed 를 함께 돌려줍니다(추가 개인정보 없음, 기존 마스킹 유지).
+--    예약·취소·레슨권 차감·횟수 규칙은 그대로입니다.
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -206,9 +212,12 @@ create table if not exists public.lesson_passes (
   total_count integer not null check (total_count >= 0),
   remaining_count integer not null default 0 check (remaining_count >= 0),
   memo text not null default '',
+  is_left_handed boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+-- v15: 이미 있는 테이블에 좌타 여부 열 추가 (기존 행은 false)
+alter table public.lesson_passes add column if not exists is_left_handed boolean not null default false;
 -- v13: 회원당 여러 장 허용 — 회원 유니크 인덱스를 지우고 비유니크 인덱스(end_date, id 포함)로 교체
 -- (같은 회원의 레슨권을 만료 임박 순으로 빠르게 찾기 위한 인덱스)
 drop index if exists public.lesson_passes_member_uidx;
@@ -458,6 +467,19 @@ $$;
 create or replace function public.is_admin_label(v text) returns boolean
 language sql immutable as $$
   select btrim(coalesce(v, '')) in ('마감', '휴무', '예약불가')
+$$;
+
+-- v15: 회원이 좌타인지 — 이름(정규화) + 회원번호 4자리가 모두 맞는 레슨권 중 is_left_handed = true 가 하나라도 있으면 true.
+--   레슨권 수정에서 그 회원의 유일한 좌타 레슨권을 false 로 끄면 즉시 false 가 되어 시간표 배지도 사라집니다.
+create or replace function public.member_is_left_handed(p_name text, p_last4 text)
+returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (
+    select 1 from public.lesson_passes lp
+    where lp.is_left_handed
+      and lp.phone4 = public.norm_last4(p_last4)
+      and lower(public.name_key(lp.name)) = lower(public.name_key(public.norm_name(p_name)))
+  )
 $$;
 
 create or replace function public.display_name(v text) returns text
@@ -742,7 +764,8 @@ begin
       'pro', b.pro_id,
       'date', to_char(b.date, 'YYYY-MM-DD'),
       'time', b.time,
-      'name', public.display_name(b.name)
+      'name', public.display_name(b.name),
+      'is_left_handed', public.member_is_left_handed(b.name, b.last4)
     ) order by b.date, b.time), '[]'::jsonb)
     into v_bookings
   from public.bookings b
@@ -1128,6 +1151,7 @@ declare
   v_name text; v_last4 text; v_now text; v_today_key text;
   v_list jsonb; v_cancel_count int; v_cur_month text;
   v_pass_json jsonb; v_pick jsonb;
+  v_left boolean;
 begin
   v_name := public.norm_name(p_payload->>'name');
   v_last4 := public.norm_last4(p_payload->>'last4');
@@ -1136,6 +1160,8 @@ begin
 
   v_now := public.kr_now_key();
   v_today_key := public.kr_today_key();
+  -- v15: 좌타 표시 (이 회원의 레슨권 중 is_left_handed = true 가 하나라도 있는지)
+  v_left := public.member_is_left_handed(v_name, v_last4);
 
   with mine as (
     select b.id, b.pro_id, b.date, b.time
@@ -1172,7 +1198,8 @@ begin
       'start', x.start_t,
       'end', x.end_t,
       'duration', x.duration,
-      'sameDay', (to_char(x.date, 'YYYY-MM-DD') = v_today_key)
+      'sameDay', (to_char(x.date, 'YYYY-MM-DD') = v_today_key),
+      'is_left_handed', v_left
     ) order by x.date, x.start_t), '[]'::jsonb)
     into v_list
   from (
@@ -1330,6 +1357,7 @@ begin
       'time', b.time,
       'name', b.name,
       'last4', b.last4,
+      'is_left_handed', public.member_is_left_handed(b.name, b.last4),
       'bookedAt', to_char(b.booked_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')
     ) order by b.date, b.time), '[]'::jsonb)
     into v_bookings
@@ -1352,6 +1380,7 @@ begin
       'slots', c.slot_count,
       'name', c.name,
       'last4', c.last4,
+      'is_left_handed', public.member_is_left_handed(c.name, c.last4),
       'cancelledAt', to_char(c.cancelled_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI'),
       'sameDay', c.same_day
     ) as obj
@@ -1432,6 +1461,7 @@ begin
       'time', b.time,
       'name', b.name,
       'last4', b.last4,
+      'is_left_handed', public.member_is_left_handed(b.name, b.last4),
       'status', b.status,
       'bookedAt', to_char(b.booked_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')
     ) order by b.date, b.time, b.pro_id, b.id), '[]'::jsonb)
@@ -1448,6 +1478,7 @@ begin
       'slots', c.slot_count,
       'name', c.name,
       'last4', c.last4,
+      'is_left_handed', public.member_is_left_handed(c.name, c.last4),
       'sameDay', c.same_day,
       'cancelledAt', to_char(c.cancelled_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')
     ) order by c.date, c.time, c.pro_id, c.id), '[]'::jsonb)
@@ -2602,6 +2633,7 @@ returns jsonb language sql stable security definer set search_path = public, pg_
     'total_count', p.total_count,
     'remaining_count', p.remaining_count,
     'memo', p.memo,
+    'is_left_handed', p.is_left_handed,
     'status', public.pass_status_of(p.start_date, p.end_date, p.remaining_count, p_today),
     'in_range', (p_today >= p.start_date and p_today <= p.end_date),
     'created_at', p.created_at,
@@ -2741,12 +2773,15 @@ end $$;
 --  인자가 늘어났으므로 이전 9인자 버전은 먼저 지웁니다(기존 호출은 기본값으로 그대로 동작).
 --  v13: 회원당 여러 장 허용 — 같은 이름·회원번호 4자리의 레슨권이 이미 있어도 새 레슨권을 추가 등록합니다
 --       (기존 레슨권은 그대로 두고 새 행을 insert). 회원 단위 잠금 안에서 저장·연결합니다.
-drop function if exists public.admin_upsert_pass(text, bigint, text, text, date, date, integer, integer, text);
+--  v15: p_is_left_handed(기본 false) — 좌타 여부를 레슨권에 저장합니다. 기존 10인자 호출은 기본값(false)으로 그대로 동작합니다.
+--       인자가 늘어났으므로 이전 10인자 버전은 먼저 지웁니다.
+drop function if exists public.admin_upsert_pass(text, bigint, text, text, date, date, integer, integer, text, boolean);
 create or replace function public.admin_upsert_pass(
   p_pin text, p_id bigint, p_name text, p_phone4 text,
   p_start_date date, p_end_date date,
   p_total_count int, p_remaining_count int, p_memo text default '',
-  p_link_existing boolean default false
+  p_link_existing boolean default false,
+  p_is_left_handed boolean default false
 )
 returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
@@ -2754,6 +2789,7 @@ declare
   v_name text := public.norm_name(p_name);
   v_phone4 text := public.norm_last4(p_phone4);
   v_memo text := btrim(coalesce(p_memo, ''));
+  v_left boolean := coalesce(p_is_left_handed, false);
   v_row public.lesson_passes%rowtype;
   v_today date := public.kr_today();
   v_remaining int := coalesce(p_remaining_count, p_total_count);
@@ -2790,7 +2826,7 @@ begin
        set name = v_name, phone4 = v_phone4,
            start_date = p_start_date, end_date = p_end_date,
            total_count = p_total_count, remaining_count = v_remaining,
-           memo = v_memo, updated_at = now()
+           memo = v_memo, is_left_handed = v_left, updated_at = now()
      where id = p_id
      returning * into v_row;
     if not found then
@@ -2798,8 +2834,8 @@ begin
     end if;
   else
     -- v13: 같은 회원의 기존 레슨권(만료·소진·이용중)은 건드리지 않고 새 레슨권을 한 장 더 추가합니다.
-    insert into public.lesson_passes(name, phone4, start_date, end_date, total_count, remaining_count, memo)
-    values (v_name, v_phone4, p_start_date, p_end_date, p_total_count, v_remaining, v_memo)
+    insert into public.lesson_passes(name, phone4, start_date, end_date, total_count, remaining_count, memo, is_left_handed)
+    values (v_name, v_phone4, p_start_date, p_end_date, p_total_count, v_remaining, v_memo, v_left)
     returning * into v_row;
     v_created := true;
   end if;
@@ -2930,7 +2966,7 @@ revoke all on function public.update_gdr_status(text, jsonb) from public;
 revoke all on function public.get_member_pass(text, text, date, integer) from public;
 revoke all on function public.pick_member_pass(text, text, date, integer) from public;
 revoke all on function public.admin_list_passes(text) from public;
-revoke all on function public.admin_upsert_pass(text, bigint, text, text, date, date, integer, integer, text, boolean) from public;
+revoke all on function public.admin_upsert_pass(text, bigint, text, text, date, date, integer, integer, text, boolean, boolean) from public;
 revoke all on function public.admin_adjust_pass(text, bigint, integer) from public;
 revoke all on function public.admin_delete_pass(text, bigint) from public;
 
@@ -2957,6 +2993,6 @@ grant execute on function public.get_gdr_status() to anon, authenticated;
 grant execute on function public.update_gdr_status(text, jsonb) to anon, authenticated;
 grant execute on function public.get_member_pass(text, text, date, integer) to anon, authenticated;
 grant execute on function public.admin_list_passes(text) to anon, authenticated;
-grant execute on function public.admin_upsert_pass(text, bigint, text, text, date, date, integer, integer, text, boolean) to anon, authenticated;
+grant execute on function public.admin_upsert_pass(text, bigint, text, text, date, date, integer, integer, text, boolean, boolean) to anon, authenticated;
 grant execute on function public.admin_adjust_pass(text, bigint, integer) to anon, authenticated;
 grant execute on function public.admin_delete_pass(text, bigint) to anon, authenticated;

@@ -71,6 +71,7 @@
 - 당일 취소는 예약 타임 수(1타임 1회 · 2타임 2회)만큼 차감(취소기록 `당일`), 사전 취소는 횟수 집계 제외
 - 시간 변경은 관리자만 수동으로: 같은 날짜·같은 프로 안의 빈 시간으로만 가능(취소가 아니므로 차감 없음, 이미 시작한 수업은 변경 불가). 회원 셀프 변경 없음 — 당일 시간 변경은 매장으로 전화
 - 관리자 `∑ 레슨횟수` = 레슨 + 당일취소(20분 1회), 프로 탭 필터
+- **좌타(v15, 2026-12-24)**: `public.lesson_passes.is_left_handed boolean not null default false` — 관리자 `레슨권 등록·수정` 시트의 빨간 **`좌타`** 버튼을 켜고 저장하면 그 회원(이름 정규화 + 회원번호 4자리)의 레슨권 중 `is_left_handed = true` 가 하나라도 있는 동안 **회원·관리자 시간표 이름 옆**, `내 예약`, 레슨권 목록, 예약 상세, 취소기록에 빨간 **`좌타`** 배지가 표시됩니다. 유일한 좌타 레슨권을 OFF 로 끄면 즉시 배지가 사라집니다. `admin_upsert_pass` 에 `p_is_left_handed boolean default false` 추가(기존 10인자 호출 호환), `member_week`·`get_my_bookings`·`admin_get_data`·`admin_export_all`·`pass_to_json` 응답에 `is_left_handed` 포함.
 
 ## 코드 고치기
 

@@ -159,6 +159,12 @@
     .slot-time{width:52px;flex:none;font-size:14px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ink);}
     .slot-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;}
     .slot-name{font-size:13px;color:var(--ink-2);font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    /* v15: 좌타 회원 이름 옆 빨간 [좌타] 배지 — 이름만 줄임표, 배지는 줄바꿈 없이 고정 */
+    .slot-name.has-lh{display:flex;align-items:center;gap:5px;overflow:visible;min-width:0;}
+    .slot-name.has-lh .slot-nm{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    .badge-left{display:inline-flex;align-items:center;justify-content:center;flex:none;vertical-align:middle;
+      padding:1px 6px;border-radius:999px;background:#DC2626;color:#fff;
+      font-size:10px;font-weight:800;line-height:1.5;letter-spacing:-.01em;white-space:nowrap;}
     .slot-sub{font-size:11.5px;color:var(--muted);font-weight:600;}
     .slot-action{font-size:12px;font-weight:800;color:var(--green);border:1px solid var(--green-line);
       background:var(--green-soft);border-radius:9px;padding:5px 11px;flex:none;}
@@ -538,7 +544,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261222e"></script>
+  <script src="app-core.js?v=20261224a"></script>
   <script>
   (function () {
     'use strict';
@@ -694,7 +700,10 @@
       var body = '';
       var action = '';
       if (s.s === 'booked') {
-        body = '<span class="slot-body"><span class="slot-name">' + esc(s.n || '예약') + '</span>'
+        var nmHtml = s.lh
+          ? '<span class="slot-name has-lh"><span class="slot-nm">' + esc(s.n || '예약') + '</span><span class="badge-left">좌타</span></span>'
+          : '<span class="slot-name">' + esc(s.n || '예약') + '</span>';
+        body = '<span class="slot-body">' + nmHtml
           + (isPairStart(s) ? '<span class="slot-sub">40분 연속</span>' : '') + '</span>';
       } else if (s.s === 'blocked') {
         body = '<span class="slot-body"><span class="slot-name">' + esc(s.n || '예약불가') + '</span></span>';
@@ -1526,6 +1535,7 @@
             + '<div class="my-top">'
             + '<span class="tag">' + esc(b.period) + ' ' + esc(b.proName) + '</span>'
             + (b.sameDay ? '<span class="tag today">오늘</span>' : '')
+            + (b.is_left_handed ? '<span class="badge-left">좌타</span>' : '')
             + '</div>'
             + '<div class="my-when">' + esc(b.dateLabel) + ' (' + esc(b.dow) + ') ' + esc(b.start) + ' ~ ' + esc(b.end) + '</div>'
             + '<div class="my-time">' + esc(durationText(b.duration)) + '</div>'

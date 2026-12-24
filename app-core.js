@@ -595,6 +595,7 @@
         var isClosureSlot = !!(closure && status === 'blocked');
         slots.push({
           t: t, b: b, s: status, n: label, p: '',
+          lh: (row && row.isLeftHanded) ? 1 : 0,   // v15: 좌타 회원이면 시간표 이름 옆에 빨간 좌타 배지
           reg: regBlocked ? 1 : 0,
           op: (!closure && regular && st.opened && !st.blocked) ? 1 : 0,
           cl: isClosureSlot ? 1 : 0,
@@ -649,7 +650,8 @@
       var r = src[i];
       rows.push({
         proId: r.pro, date: r.date, time: r.time, name: r.name,
-        last4: r.last4 || '', bookedAt: r.bookedAt || ''
+        last4: r.last4 || '', bookedAt: r.bookedAt || '',
+        isLeftHanded: !!r.is_left_handed
       });
     }
     var occ = occMap_(rows);
@@ -739,6 +741,7 @@
           s.n = r.name;
           s.l4 = r.last4;
           s.at = r.bookedAt;
+          s.lh = r.isLeftHanded ? 1 : 0;
         }
       }
     }
@@ -868,7 +871,8 @@
         p_total_count: Number(p.total_count) || 0,
         p_remaining_count: hasRemain ? Number(p.remaining_count) : (Number(p.total_count) || 0),
         p_memo: p.memo || '',
-        p_link_existing: p.link_existing === true
+        p_link_existing: p.link_existing === true,
+        p_is_left_handed: p.is_left_handed === true
       });
     },
     adminAdjustPass: function (pin, id, delta) {

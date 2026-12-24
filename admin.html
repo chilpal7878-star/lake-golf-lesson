@@ -154,6 +154,12 @@
     .slot-time{width:49px;flex:none;font-size:13.5px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ink);}
     .slot-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:0;}
     .slot-name{font-size:13px;color:var(--ink-2);font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    /* v15: 좌타 회원 이름 옆 빨간 [좌타] 배지 — 이름만 줄임표, 배지는 줄바꿈 없이 고정 */
+    .slot-name.has-lh{display:flex;align-items:center;gap:5px;overflow:visible;min-width:0;}
+    .slot-name.has-lh .slot-nm{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    .badge-left{display:inline-flex;align-items:center;justify-content:center;flex:none;vertical-align:middle;
+      padding:1px 6px;border-radius:999px;background:#DC2626;color:#fff;
+      font-size:10px;font-weight:800;line-height:1.5;letter-spacing:-.01em;white-space:nowrap;}
     .slot-sub{font-size:11px;color:var(--muted);font-weight:600;}
     .slot-action{font-size:11.5px;font-weight:800;color:var(--green);border:1px solid var(--green-line);
       background:var(--green-soft);border-radius:8px;padding:4px 9px;flex:none;}
@@ -339,6 +345,17 @@
       line-height:1.45;word-break:keep-all;cursor:pointer;}
     .pass-link-check input{width:18px;height:18px;margin:1px 0 0;accent-color:var(--green);flex:none;}
     .pass-link-check span small{display:block;font-size:11px;font-weight:600;color:var(--muted);margin-top:2px;}
+    /* v15: 레슨권 등록·수정 시트 — 빨간 좌타 토글 버튼 (미선택: 흰 배경·빨간 테두리 / 선택: #DC2626 빨간 배경·흰 글씨) */
+    .left-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+    .left-toggle{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:84px;height:40px;padding:0 14px;
+      border:1.5px solid #F0C9C5;border-radius:11px;background:#fff;color:#DC2626;
+      font-size:13.5px;font-weight:800;letter-spacing:-.01em;white-space:nowrap;line-height:1;
+      transition:background .15s,color .15s,border-color .15s,box-shadow .15s;}
+    .left-toggle .lt-check{display:none;font-size:12px;line-height:1;}
+    .left-toggle.is-on{background:#DC2626;border-color:#DC2626;color:#fff;box-shadow:0 4px 12px rgba(220,38,38,.28);}
+    .left-toggle.is-on .lt-check{display:inline;}
+    .left-toggle:active{transform:translateY(1px);}
+    .left-hint{flex:1 1 120px;min-width:0;font-size:11px;color:var(--muted);font-weight:600;line-height:1.45;word-break:keep-all;}
 
     /* ── 프로 관리 ── */
     .pro-card-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;}
@@ -770,7 +787,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261222e"></script>
+  <script src="app-core.js?v=20261224a"></script>
   <script>
   (function () {
     'use strict';
@@ -786,7 +803,7 @@
       statsMode: 'passes',        // 레슨횟수 탭 상단 전환: 'passes' = 회원 레슨권 관리 / 'stats' = 예약 현황 통계
       passSearch: '', passStatus: 'all',   // 회원 레슨권 관리: 검색어 · 상태 필터(전체/이용중/만료됨/횟수소진/시작전)
       passLimit: 30, expandedMemberKeys: {},   // 레슨권 목록: 더 보기 표시 한도(30명씩) · 펼친 회원 카드 키 맵(+1/-1 후에도 유지)
-      passEditId: null, passRemainTouched: false,   // 레슨권 등록/수정 시트 상태
+      passEditId: null, passRemainTouched: false, passLeftHanded: false,   // 레슨권 등록/수정 시트 상태
       adPass: null, adDeduct: true, adPassSeq: 0,   // 대리 예약 시트: 회원 레슨권 조회 결과 · 차감 체크
       blockMode: 'block',         // 'block' = 차단 추가 / 'open' = 정기휴무 임시 오픈 / 'closure' = 휴장일 설정
       closureRepeat: 'once',      // 휴장일 설정: 'once' = 한번만 / 'monthly' = 매월 날짜 / 'monthly_weekday' = 매월 요일
@@ -1059,9 +1076,10 @@
     function slotHTML(s) {
       var cls = 'slot s-' + s.s;
       var timeCls = String(s.t).slice(-2) === '00' ? ' is-hour' : '';
-      var name = '', sub = '', action = '';
+      var name = '', sub = '', action = '', badge = '';
       if (s.s === 'booked') {
         name = esc(s.n || '예약');
+        if (s.lh) badge = '<span class="badge-left">좌타</span>';
         sub = '회원번호 ' + esc(s.l4 || '----');
         if (s.p === 'top') sub = '40분 연속 · ' + sub;
         action = '';
@@ -1081,7 +1099,8 @@
       }
       return '<button type="button" class="' + cls + '" data-t="' + esc(s.t) + '" data-s="' + esc(s.s) + '">'
         + '<span class="slot-time' + timeCls + '">' + esc(s.t) + '</span>'
-        + '<span class="slot-body"><span class="slot-name">' + name + '</span>'
+        + '<span class="slot-body"><span class="slot-name' + (badge ? ' has-lh' : '') + '">'
+        + (badge ? '<span class="slot-nm">' + name + '</span>' + badge : name) + '</span>'
         + (sub ? '<span class="slot-sub">' + sub + '</span>' : '') + '</span>'
         + action + '</button>';
     }
@@ -1561,7 +1580,9 @@
         + '<div class="card-top"><strong>' + esc(c.dateLabel) + ' (' + esc(c.dow) + ')</strong>'
         + '<span class="tag dark">' + esc(c.proName || c.proId || '-') + '</span>'
         + (c.sameDay ? '<span class="tag today">당일 · ' + slots + '회 차감</span>' : '') + '</div>'
-        + '<div class="card-line"><b>' + esc(c.name) + '</b> · 회원번호 ' + esc(c.last4 || '----')
+        + '<div class="card-line"><b>' + esc(c.name) + '</b>'
+        + (c.is_left_handed ? ' <span class="badge-left">좌타</span>' : '')
+        + ' · 회원번호 ' + esc(c.last4 || '----')
         + ' · ' + esc(c.time) + '</div>'
         + '<div class="card-line" style="color:var(--muted);font-size:11px">취소 ' + esc(c.cancelledAt || '-') + '</div>'
         + '<div class="card-actions"><button type="button" class="link-danger" data-delcancel="' + esc(String(c.row)) + '">삭제</button></div>'
@@ -2041,6 +2062,13 @@
       return !!(state.expandedMemberKeys && state.expandedMemberKeys[String(key)]);
     }
 
+    /* v15: 회원 묶음 안에 좌타(is_left_handed) 레슨권이 하나라도 있는지 */
+    function passGroupLeft(g) {
+      var ps = (g && g.passes) || [];
+      for (var i = 0; i < ps.length; i++) if (ps[i] && ps[i].is_left_handed) return true;
+      return false;
+    }
+
     function passSubRow(p) {
       var st = passStatusOf(p);
       var off = (st === 'expired' || st === 'exhausted');
@@ -2051,6 +2079,7 @@
       return '<div class="pass-sub' + (off ? ' is-off' : '') + '" data-pass-sub="' + id + '">'
         + '<div class="pass-sub-head">'
         + '<span class="pass-sub-date">' + period + '</span>'
+        + (p.is_left_handed ? '<span class="badge-left">좌타</span>' : '')
         + '<span class="pass-sub-remain">' + total + '회 중 ' + remain + '회 남음</span>'
         + passStatusTagOf(st)
         + '</div>'
@@ -2077,6 +2106,7 @@
         + '<span class="pass-who">'
         + '<span class="pass-who-top">'
         + '<strong class="pass-name">' + esc(g.name) + '</strong>'
+        + (passGroupLeft(g) ? '<span class="badge-left">좌타</span>' : '')
         + '<span class="pass-no">회원번호 ' + esc(g.phone4) + '</span>'
         + chip
         + '</span>'
@@ -2246,6 +2276,8 @@
     function openPassForm(pass, prefill) {
       state.passEditId = pass ? pass.id : null;
       state.passRemainTouched = false;
+      // v15: 좌타 버튼 — 새로 등록할 때는 항상 꺼짐, 수정할 때는 그 레슨권의 저장값
+      state.passLeftHanded = !!(pass && pass.is_left_handed);
       var today = (state.data && state.data.today) || '';
       var pf = prefill || {};
       var p = pass || {
@@ -2262,6 +2294,12 @@
         + '<input id="passName" type="text" maxlength="20" placeholder="예: 김지훈" autocomplete="off" value="' + esc(p.name || '') + '"></div>'
         + '<div class="field"><label for="passPhone4">회원번호 (숫자 4자리)</label>'
         + '<input id="passPhone4" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="예: 6671" autocomplete="off" value="' + esc(p.phone4 || '') + '"></div>'
+        + '<div class="field"><label id="passLeftLabel">좌타 여부</label>'
+        + '<div class="left-row">'
+        + '<button type="button" id="passLeft" class="left-toggle" aria-pressed="' + (state.passLeftHanded ? 'true' : 'false') + '" aria-labelledby="passLeftLabel">'
+        + '<span class="lt-check" aria-hidden="true">✓</span><span>좌타</span></button>'
+        + '<span class="left-hint">켜면 시간표 이름 옆에 빨간 [좌타] 배지가 표시됩니다.</span>'
+        + '</div></div>'
         + '<div class="field-row">'
         + '<div class="field"><label for="passStart">시작일</label><input id="passStart" type="date" value="' + esc(p.start_date || '') + '"></div>'
         + '<div class="field"><label for="passEnd">만료일</label><input id="passEnd" type="date" value="' + esc(p.end_date || '') + '"></div>'
@@ -2283,6 +2321,12 @@
       openSheet('passSheet');
       $('passCancel').addEventListener('click', closeSheets);
       $('passSave').addEventListener('click', savePass);
+      syncPassLeftBtn();
+      var leftBtn = $('passLeft');
+      if (leftBtn) leftBtn.addEventListener('click', function () {
+        state.passLeftHanded = !state.passLeftHanded;
+        syncPassLeftBtn();
+      });
       var totalEl = $('passTotal'), remainEl = $('passRemain');
       if (totalEl) totalEl.addEventListener('input', function () {
         if (state.passEditId || state.passRemainTouched) return;
@@ -2300,6 +2344,15 @@
       openPassForm(null, { name: passDisplayName(name), phone4: digits(phone4).slice(-4) });
     }
 
+    /* v15: 좌타 토글 버튼 상태 표시 — 선택되면 선명한 빨간 배경(#DC2626)·흰 글씨·✓ */
+    function syncPassLeftBtn() {
+      var b = $('passLeft');
+      if (!b) return;
+      var on = !!state.passLeftHanded;
+      b.className = 'left-toggle' + (on ? ' is-on' : '');
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+
     function savePass() {
       var id = state.passEditId || null;
       var name = ($('passName').value || '').replace(/\s+/g, ' ').trim();
@@ -2311,6 +2364,7 @@
       var remain = Number($('passRemain').value);
       var memo = ($('passMemo').value || '').trim();
       var linkExisting = !!($('passLinkExisting') && $('passLinkExisting').checked);
+      var isLeftHanded = !!state.passLeftHanded;
       if (!name) { toast('회원 이름을 입력해 주세요.'); return; }
       if (phoneRaw.length !== 4) { toast('회원번호는 숫자 4자리로 입력해 주세요.'); return; }
       if (!start || !end) { toast('시작일과 만료일을 입력해 주세요.'); return; }
@@ -2319,7 +2373,7 @@
       if (!isFinite(remain) || remain < 0 || remain > total) { toast('남은 횟수는 0 ~ 총 횟수 사이로 입력해 주세요.'); return; }
       var btn = $('passSave');
       if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
-      var payload = { id: id, name: name, phone4: phone4, start_date: start, end_date: end, total_count: total, remaining_count: remain, memo: memo, link_existing: linkExisting };
+      var payload = { id: id, name: name, phone4: phone4, start_date: start, end_date: end, total_count: total, remaining_count: remain, memo: memo, link_existing: linkExisting, is_left_handed: isLeftHanded };
       callServer('adminUpsertPass', [state.pin, payload], function (res) {
         if (btn) { btn.disabled = false; btn.textContent = id ? '레슨권 수정 저장' : '레슨권 등록'; }
         if (!res || !res.ok) {
@@ -2441,6 +2495,7 @@
       box.hidden = false;
       box.innerHTML = '<div class="ad-pass-card' + (bad ? ' is-bad' : '') + '">'
         + '<div class="ad-pass-head">' + passStatusTag(p)
+        + (p.is_left_handed ? '<span class="badge-left">좌타</span>' : '')
         + '<span>' + total + '회 중 ' + remain + '회 남음' + (deduct ? ' → 차감 후 ' + after + '회' : '') + '</span></div>'
         + '<div class="ad-pass-line">유효기간 ' + esc(fmtDotDate(p.start_date)) + ' ~ ' + esc(fmtDotDate(p.end_date))
         + (p.memo ? ' · ' + esc(p.memo) : '') + '</div>'
@@ -3114,7 +3169,8 @@
       state.slot = { t: t, range: range };
       $('slotBody').innerHTML = ''
         + '<p class="sheet-kicker">예약된 칸 · ' + esc(p.period) + ' ' + esc(p.name) + ' 프로</p>'
-        + '<h2 class="sheet-title" id="slotTitle">' + esc(s.n || '예약') + ' 회원</h2>'
+        + '<h2 class="sheet-title" id="slotTitle">' + esc(s.n || '예약')
+        + (s.lh ? ' <span class="badge-left">좌타</span>' : '') + ' 회원</h2>'
         + '<div class="summary">'
         + '<div class="summary-row"><span>날짜</span><strong>' + esc(meta.dateLabel) + ' (' + esc(meta.dow) + ')</strong></div>'
         + '<div class="summary-row"><span>시간</span><strong>' + esc(rangeText(range.start, range.end)) + '</strong></div>'
@@ -3185,7 +3241,8 @@
       var dur = num(rs.range.count) === 2 ? 2 : 1;
       var list = rs.candidates || [];
       var head = '<p class="sheet-kicker">시간 변경 · ' + esc(p.period) + ' ' + esc(p.name) + ' 프로</p>'
-        + '<h2 class="sheet-title" id="slotTitle">' + esc((s && s.n) || '예약') + ' 회원</h2>'
+        + '<h2 class="sheet-title" id="slotTitle">' + esc((s && s.n) || '예약')
+        + (s && s.lh ? ' <span class="badge-left">좌타</span>' : '') + ' 회원</h2>'
         + '<div class="summary">'
         + '<div class="summary-row"><span>날짜</span><strong>' + esc(meta.dateLabel) + ' (' + esc(meta.dow) + ')</strong></div>'
         + '<div class="summary-row"><span>현재 시간</span><strong>' + esc(rangeText(rs.range.start, rs.range.end)) + '</strong></div>'
@@ -3264,7 +3321,7 @@
         title: '이 예약을 취소할까요?',
         body: '<b>' + esc(currentMeta().dateLabel) + ' (' + esc(currentMeta().dow) + ') '
           + esc(rangeText(range.start, range.end)) + '</b><br>'
-          + esc(s.n) + ' · 회원번호 ' + esc(s.l4 || '----') + ' · ' + esc(durationText(range.count)),
+          + esc(s.n) + (s.lh ? ' [좌타]' : '') + ' · 회원번호 ' + esc(s.l4 || '----') + ' · ' + esc(durationText(range.count)),
         warning: '취소하면 그 시간은 바로 열리고, 취소기록에 남습니다.',
         okLabel: '관리자 취소',
         noLabel: '그만두기',
@@ -3397,6 +3454,7 @@
       state.rs = null;
       state.proEditId = '';
       state.passEditId = null;
+      state.passLeftHanded = false;
       state.adPass = null;
       state.adPassSeq++;
     }
