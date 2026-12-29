@@ -535,6 +535,47 @@
       max-width:min(88vw,430px);z-index:90;opacity:0;pointer-events:none;transition:.22s;text-align:center;
       white-space:pre-line;box-shadow:0 12px 30px rgba(0,0,0,.26);}
     .toast.is-on{opacity:1;transform:translate(-50%,0);}
+
+    /* ── 당일 예약 알람 (상단 토글·테스트 + 고정 빨간 배너) ── */
+    .alarm-bar{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:0 0 8px;flex-wrap:wrap;}
+    .alarm-toggle{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--danger);background:var(--danger-soft);color:var(--danger);
+      border-radius:999px;padding:6px 12px;font-size:11.5px;font-weight:800;line-height:1.25;letter-spacing:-.01em;white-space:nowrap;box-shadow:var(--shadow);}
+    .alarm-toggle b{font-weight:900;}
+    .alarm-toggle:not(.is-on){border-color:var(--line);background:#fff;color:var(--muted);}
+    .alarm-test{border:1px solid var(--line);background:#fff;color:var(--ink-2);border-radius:999px;padding:6px 11px;
+      font-size:11.5px;font-weight:800;line-height:1.25;white-space:nowrap;box-shadow:var(--shadow);}
+    .alarm-test:active{background:var(--green-soft);}
+    #sameDayAlertBanner{position:fixed;left:0;right:0;top:0;z-index:100;display:none;color:#fff;
+      background:linear-gradient(180deg,#C62E25 0%,#B3261E 100%);
+      padding:calc(9px + env(safe-area-inset-top)) 12px 9px;box-shadow:0 10px 28px rgba(120,20,14,.42);}
+    #sameDayAlertBanner.is-on{display:block;animation:alarmDrop .24s cubic-bezier(.22,.82,.3,1);}
+    @keyframes alarmDrop{from{transform:translateY(-14px);opacity:0}to{transform:translateY(0);opacity:1}}
+    .alarm-inner{max-width:488px;margin:0 auto;}
+    .alarm-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;}
+    .alarm-title{font-size:13.5px;font-weight:900;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .alarm-title em{font-style:normal;font-weight:800;font-size:11.5px;opacity:.9;margin-left:4px;}
+    .alarm-ackall{flex:none;border:1px solid rgba(255,255,255,.55);background:transparent;color:#fff;border-radius:999px;
+      padding:4px 10px;font-size:11px;font-weight:800;white-space:nowrap;}
+    .alarm-list{display:flex;flex-direction:column;gap:6px;max-height:44vh;overflow-y:auto;}
+    .alarm-item{display:flex;align-items:center;gap:8px;min-width:0;background:rgba(255,255,255,.14);
+      border:1px solid rgba(255,255,255,.24);border-radius:12px;padding:7px 8px 7px 10px;}
+    .alarm-item-main{flex:1;min-width:0;}
+    .alarm-line1{display:flex;flex-wrap:wrap;align-items:center;gap:5px;font-size:12.5px;font-weight:800;line-height:1.35;letter-spacing:-.01em;}
+    .alarm-line1 .alarm-pro{font-weight:900;}
+    .alarm-time{font-variant-numeric:tabular-nums;font-weight:900;}
+    .alarm-dur{display:inline-flex;align-items:center;border-radius:999px;background:#fff;color:#B3261E;padding:1px 7px;font-size:10.5px;font-weight:900;white-space:nowrap;}
+    .alarm-line2{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:1px;font-size:11.5px;font-weight:700;color:rgba(255,255,255,.92);line-height:1.35;}
+    .alarm-line2 .alarm-no{font-weight:600;opacity:.9;}
+    .alarm-testtag{border-radius:999px;border:1px solid rgba(255,255,255,.6);padding:0 6px;font-size:10px;font-weight:800;}
+    .alarm-ack{flex:none;border:0;background:#fff;color:#B3261E;border-radius:999px;padding:7px 11px;font-size:11.5px;font-weight:900;white-space:nowrap;}
+    .alarm-ack:active{background:#FFE1DE;}
+    #sameDayAlertBanner .badge-left{background:#fff;color:#B3261E;}
+    @media (max-width:370px){
+      .alarm-toggle,.alarm-test{font-size:10.5px;padding:5px 9px;}
+      .alarm-line1{font-size:11.5px;}
+      .alarm-line2{font-size:10.5px;}
+      .alarm-ack{font-size:10.5px;padding:6px 9px;}
+    }
   </style>
 </head>
 <body>
@@ -576,6 +617,11 @@
         <button type="button" class="mini-btn dark" id="lockBtn">잠금</button>
       </div>
     </header>
+
+    <div class="alarm-bar" id="alarmBar">
+      <button type="button" class="alarm-toggle is-on" id="alarmToggle" aria-pressed="true" title="켜면 오늘 새 예약이 들어올 때 차임벨·한국어 음성·빨간 배너·PC 알림이 울립니다. 끄면 모두 꺼집니다.">🔔 당일 알람 <b id="alarmToggleState">켜짐</b></button>
+      <button type="button" class="alarm-test" id="alarmTest" title="차임벨·한국어 음성·빨간 배너를 지금 한 번 시험합니다">테스트</button>
+    </div>
 
     <section id="tabTimetable">
       <nav class="pro-tabs" id="proTabs" aria-label="담당 프로 선택"></nav>
@@ -785,6 +831,16 @@
     <div class="confirm-card" id="confirmCard"></div>
   </div>
 
+  <div id="sameDayAlertBanner" role="alert" aria-live="assertive" hidden>
+    <div class="alarm-inner">
+      <div class="alarm-head">
+        <span class="alarm-title">🔔 당일 예약 도착!<em id="alarmCount"></em></span>
+        <button type="button" class="alarm-ackall" id="alarmAckAll" hidden>모두 확인</button>
+      </div>
+      <div class="alarm-list" id="alarmList"></div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status"></div>
 
   <script src="app-core.js?v=20261224a"></script>
@@ -917,6 +973,7 @@
     function enterApp(data) {
       $('lock').hidden = true;
       $('app').hidden = false;
+      renderAlarmToggle();
       afterLoad(data);
       if (LessonCore.Live) LessonCore.Live.start({ onRev: silentRefresh });
     }
@@ -927,6 +984,7 @@
       state.pin = '';
       state.data = null;
       state.slot = null;
+      resetAlarmState();
       $('app').hidden = true;
       $('lock').hidden = false;
       $('pinErr').textContent = msg || '';
@@ -992,6 +1050,7 @@
       }
       state.dayIndex = idx;
       renderAll();
+      alarmCheckData(res);
     }
 
     function todayIndex(data) {
@@ -1265,6 +1324,7 @@
       if (state.cancelPro !== 'all' && !hasPro_(res, state.cancelPro)) state.cancelPro = 'all';
       if (state.data && adminDataSig(res) === adminDataSig(state.data)) {
         state.data = res;          // rev·now 등 메타만 갱신 (화면에 보이는 내용은 같음)
+        alarmCheckData(res);
         return true;
       }
       var keepPro = state.pro;
@@ -1277,6 +1337,7 @@
       state.dayIndex = idx;
       state.error = '';
       renderLive();
+      alarmCheckData(res);
       return true;
     }
 
@@ -1296,6 +1357,361 @@
         syncBusy = false;
         return false;
       });
+    }
+
+    /* ────────────────────────── 당일 예약 알람 (차임벨·한국어 음성·빨간 배너·PC 알림) ──────────────────────────
+     *  · 최초 데이터의 '오늘' 예약 묶음을 기준선(knownTodayBookings)으로 잡고, 그 뒤 새로 생긴 오늘 묶음만 알립니다.
+     *  · 묶음 key = pro|date|start|name|last4, 붙은 2타임(20분+20분)은 1묶음으로 셉니다.
+     *  · 관리자 본인이 넣은 대리 예약(admin_book_lesson)·시간 변경(admin_reschedule_lesson)은 suppress 로 제외합니다.
+     *  · 알람 꺼짐: 소리·음성·배너·PC 알림 모두 없음(기준선은 계속 갱신). */
+    var ALARM_KEY = 'golfLessonAdmin.alarm.v1';
+    var alarmEnabled = true;
+    try { if (localStorage.getItem(ALARM_KEY) === '0') alarmEnabled = false; } catch (e) {}
+    var alarmSeeded = false;             // 기준선을 잡았는지
+    var alarmKnownDate = '';             // 기준선을 잡은 '오늘' 날짜 (자정이 지나면 새 날 기준선으로 조용히 재설정)
+    var knownTodayBookings = new Set();  // 오늘 예약 묶음 key
+    var alarmSuppress = {};              // 관리자 본인 동작 key(pro|date|start|name) → 만료 시각(ms)
+    var alarmAlerts = [];                // 화면 배너에 쌓인 알림
+    var alarmSeq = 0;
+    var alarmFetchBusy = false;
+    var alarmHiddenRev = null, alarmHiddenBusy = false;
+    var audioCtx = null, lastUtterance = null;
+
+    function todayInDays(data) {
+      if (!data || !data.days) return -1;
+      for (var i = 0; i < data.days.length; i++) if (data.days[i].date === data.today) return i;
+      return -1;
+    }
+
+    /* 오늘 날짜 칸들에서 예약을 연속 2타임까지 1묶음으로 묶어 돌려줍니다. */
+    function buildTodayBundles(data) {
+      var out = [];
+      var ti = todayInDays(data);
+      if (ti < 0) return out;
+      var pros = data.pros || [];
+      for (var pi = 0; pi < pros.length; pi++) {
+        var pro = pros[pi];
+        var day = data.grid && data.grid[pro.id] ? data.grid[pro.id][ti] : null;
+        if (!day || !day.slots) continue;
+        var cur = null;
+        for (var si = 0; si < day.slots.length; si++) {
+          var s = day.slots[si];
+          if (s.s !== 'booked') { cur = null; continue; }
+          var nm = s.n || '', l4 = s.l4 || '';
+          if (cur && cur.name === nm && cur.last4 === l4 && s.t === addMin(cur.last, SLOT)) {
+            cur.slots.push(s.t);
+            cur.last = s.t;
+            cur.end = addMin(s.t, SLOT);
+            cur.count = cur.slots.length;
+          } else {
+            cur = {
+              pro: pro.id, proName: pro.name || pro.id, period: pro.badge || pro.period || '',
+              date: data.today, start: s.t, last: s.t, end: addMin(s.t, SLOT),
+              slots: [s.t], count: 1, name: nm, last4: l4, lh: !!s.lh, test: false
+            };
+            cur.key = cur.pro + '|' + cur.date + '|' + cur.start + '|' + cur.name + '|' + cur.last4;
+            out.push(cur);
+          }
+        }
+      }
+      return out;
+    }
+
+    function alarmSuppressKey(pro, date, start, name) { return pro + '|' + date + '|' + start + '|' + name; }
+
+    /* 관리자 본인이 지금 누른 예약·시간 변경은 알람에서 뺍니다 (오늘 예약만). */
+    function suppressAlarmFor(pro, date, start, name) {
+      if (!state.data || !state.data.today || date !== state.data.today) return;
+      if (!pro || !start || !name) return;
+      alarmSuppress[alarmSuppressKey(pro, date, start, name)] = Date.now() + 90000;
+    }
+
+    /* 오늘 주(오늘 포함) 데이터를 따로 받아 기준선·알람을 갱신합니다. (다른 주를 보고 있을 때) */
+    function fetchTodayForAlarm() {
+      if (!HAS_SERVER || !state.pin || alarmFetchBusy) return;
+      alarmFetchBusy = true;
+      LessonCore.Backend.adminGetData(state.pin, '').then(function (res) {
+        alarmFetchBusy = false;
+        if (!res || !res.ok) return;
+        alarmCheckData(res);
+      }, function () { alarmFetchBusy = false; });
+    }
+
+    /* 어떤 admin_get_data 결과든 오늘 예약을 확인합니다. (afterLoad·applyFresh 끝에서 호출) */
+    function alarmCheckData(data) {
+      if (!data || !data.ok) return;
+      if (todayInDays(data) >= 0) {
+        alarmProcessSnapshot(buildTodayBundles(data), data.today);
+      } else if (!alarmSeeded) {
+        fetchTodayForAlarm();               // 최초 기준선은 오늘 주로 꼭 잡는다
+      } else if (alarmEnabled) {
+        fetchTodayForAlarm();               // 다른 주를 보는 중에도 오늘 예약은 감시
+      }
+    }
+
+    function alarmProcessSnapshot(bundles, today) {
+      var now = Date.now();
+      for (var k in alarmSuppress) {
+        if (Object.prototype.hasOwnProperty.call(alarmSuppress, k) && alarmSuppress[k] < now) delete alarmSuppress[k];
+      }
+      var present = {};
+      for (var i = 0; i < bundles.length; i++) present[bundles[i].key] = bundles[i];
+
+      if (!alarmSeeded || (alarmKnownDate && alarmKnownDate !== today)) {
+        /* 최초 기준선 · 자정이 지나 날짜가 바뀐 경우: 지금 오늘 예약은 조용히 기준선으로만 */
+        knownTodayBookings.clear();
+        for (var j = 0; j < bundles.length; j++) knownTodayBookings.add(bundles[j].key);
+        alarmSeeded = true;
+        alarmKnownDate = today;
+        return;
+      }
+      alarmKnownDate = today;
+      /* 취소 등으로 사라진 묶음은 기준선에서 빼서, 같은 자리·같은 이름으로 다시 예약되면 다시 울리게 */
+      knownTodayBookings.forEach(function (key) { if (!present[key]) knownTodayBookings.delete(key); });
+
+      var fresh = [];
+      for (var n = 0; n < bundles.length; n++) {
+        var b = bundles[n];
+        if (knownTodayBookings.has(b.key)) continue;
+        knownTodayBookings.add(b.key);
+        var sk = alarmSuppressKey(b.pro, b.date, b.start, b.name);
+        if (alarmSuppress[sk] && alarmSuppress[sk] >= now) { delete alarmSuppress[sk]; continue; }  // 관리자 본인 동작 → 알람 없음
+        fresh.push(b);
+      }
+      if (!fresh.length || !alarmEnabled) return;
+      for (var f = 0; f < fresh.length; f++) alarmFire(fresh[f], f === 0);
+    }
+
+    function alarmFire(b, withChime) {
+      if (withChime) playChime();
+      speakText(alarmVoiceText(b));
+      showAlarmBanner(b);
+      notifyDesktop(b);
+    }
+
+    function alarmClockText(t) {
+      var p = String(t || '').split(':');
+      var h = Number(p[0]) || 0, m = Number(p[1]) || 0;
+      return m ? (h + '시 ' + m + '분') : (h + '시');
+    }
+
+    /* 음성 문구(확정): 프로명 + 시작 시간만 간결하게 — "최서인 프로님, 오늘 16시에 당일 예약이 들어왔습니다." */
+    function alarmVoiceText(b) {
+      return (b.proName || '') + ' 프로님, 오늘 ' + alarmClockText(b.start) + '에 당일 예약이 들어왔습니다.';
+    }
+
+    function showAlarmBanner(b) {
+      alarmSeq += 1;
+      alarmAlerts.push({
+        id: 'a' + alarmSeq + '_' + Date.now(), test: !!b.test, key: b.key || ('test-' + alarmSeq),
+        proName: b.proName || '', start: b.start || '', end: b.end || '', count: b.count || 1,
+        name: b.name || '', last4: b.last4 || '', lh: !!b.lh
+      });
+      renderAlarmBanner();
+    }
+
+    function alarmTimeLabel(a) {
+      return (num(a.count) >= 2 && a.end) ? (a.start + ' ~ ' + a.end) : a.start;
+    }
+
+    function renderAlarmBanner() {
+      var banner = $('sameDayAlertBanner');
+      if (!banner) return;
+      var list = $('alarmList');
+      if (!alarmAlerts.length) {
+        banner.hidden = true;
+        banner.className = '';
+        if (list) list.innerHTML = '';
+        if ($('alarmCount')) $('alarmCount').textContent = '';
+        if ($('alarmAckAll')) $('alarmAckAll').hidden = true;
+        return;
+      }
+      var html = '';
+      for (var i = 0; i < alarmAlerts.length; i++) {
+        var a = alarmAlerts[i];
+        html += '<div class="alarm-item" data-alarm-id="' + esc(a.id) + '">'
+          + '<div class="alarm-item-main">'
+          + '<div class="alarm-line1">'
+          + '<span class="alarm-pro">' + esc(a.proName) + ' 프로</span>'
+          + '<span class="alarm-time">' + esc(alarmTimeLabel(a)) + '</span>'
+          + '<span class="alarm-dur">' + (num(a.count) >= 2 ? '40분' : '20분') + '</span>'
+          + (a.test ? '<span class="alarm-testtag">테스트</span>' : '')
+          + '</div>'
+          + '<div class="alarm-line2">'
+          + '<span class="alarm-nm">' + esc(a.name || '회원') + '</span>'
+          + '<span class="alarm-no">회원번호 ' + esc(a.last4 || '----') + '</span>'
+          + (a.lh ? '<span class="badge-left">좌타</span>' : '')
+          + '</div></div>'
+          + '<button type="button" class="alarm-ack" data-alarm-ack="' + esc(a.id) + '" aria-label="' + esc((a.name || '') + ' 알림 확인') + '">확인</button>'
+          + '</div>';
+      }
+      if (list) list.innerHTML = html;
+      banner.hidden = false;
+      banner.className = 'is-on';
+      if ($('alarmCount')) $('alarmCount').textContent = alarmAlerts.length > 1 ? ('(' + alarmAlerts.length + '건)') : '';
+      if ($('alarmAckAll')) $('alarmAckAll').hidden = alarmAlerts.length < 2;
+    }
+
+    function ackAlarm(id) {
+      if (!id) return;
+      for (var i = 0; i < alarmAlerts.length; i++) {
+        if (alarmAlerts[i].id === id) { alarmAlerts.splice(i, 1); break; }
+      }
+      renderAlarmBanner();
+    }
+
+    function ackAllAlarms() {
+      alarmAlerts = [];
+      renderAlarmBanner();
+    }
+
+    /* 브라우저 자동재생 잠금 해제: 사용자가 화면을 누를 때마다 AudioContext 를 깨워 둡니다. */
+    function unlockAudio() {
+      try {
+        if (!audioCtx) {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          audioCtx = new AC();
+        }
+        if (audioCtx.state === 'suspended' && audioCtx.resume) {
+          var pr = audioCtx.resume();
+          if (pr && pr.catch) pr.catch(function () {});
+        }
+        return audioCtx;
+      } catch (e) { return null; }
+    }
+
+    /* 띵~동~ 2음 차임벨 (외부 mp3 없이 Web Audio 로 생성) */
+    function playChime() {
+      var ctx = unlockAudio();
+      if (!ctx || ctx.state !== 'running') return;
+      try {
+        var t0 = ctx.currentTime + 0.04;
+        var notes = [[987.77, 0], [783.99, 0.46]];      // 윗음 → 아랫음
+        for (var i = 0; i < notes.length; i++) {
+          (function (f, at) {
+            [[1, 0.55], [2, 0.18], [3, 0.06]].forEach(function (h) {
+              var osc = ctx.createOscillator(), g = ctx.createGain();
+              osc.type = 'sine';
+              osc.frequency.value = f * h[0];
+              g.gain.setValueAtTime(0.0001, at);
+              g.gain.exponentialRampToValueAtTime(h[1] * 0.5, at + 0.02);
+              g.gain.exponentialRampToValueAtTime(0.0001, at + 0.9);
+              osc.connect(g); g.connect(ctx.destination);
+              osc.start(at); osc.stop(at + 0.95);
+            });
+          })(notes[i][0], t0 + notes[i][1]);
+        }
+      } catch (e) {}
+    }
+
+    /* 한국어 음성 안내 (speechSynthesis 미지원 환경에서도 조용히 넘어감) */
+    function speakText(text) {
+      try {
+        var ss = window.speechSynthesis;
+        if (!ss || typeof window.SpeechSynthesisUtterance === 'undefined') return;
+        var u = new SpeechSynthesisUtterance(text);
+        u.lang = 'ko-KR'; u.rate = 1; u.pitch = 1; u.volume = 1;
+        try {
+          var voices = ss.getVoices ? ss.getVoices() : [];
+          for (var i = 0; i < voices.length; i++) {
+            var lg = String(voices[i].lang || '').toLowerCase();
+            if (lg.indexOf('ko') === 0) { u.voice = voices[i]; break; }
+          }
+        } catch (e2) {}
+        lastUtterance = u;   // GC 방지
+        ss.speak(u);
+      } catch (e) {}
+    }
+
+    /* PC 브라우저 알림 (창이 뒤에 있거나 최소화돼도 OS 우하단 알림) */
+    function notifyDesktop(b) {
+      try {
+        if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+        var dur = num(b.count) >= 2 ? '40분' : '20분';
+        var n = new Notification('🔔 당일 예약 도착!', {
+          body: (b.proName || '') + ' 프로 · ' + alarmTimeLabel(b) + ' · ' + (b.name || '') + (b.lh ? ' [좌타]' : '') + ' · ' + dur,
+          tag: 'sameday-' + (b.key || b.id || Date.now()),
+          renotify: true
+        });
+        n.onclick = function () { try { window.focus(); n.close(); } catch (e) {} };
+      } catch (e) {}
+    }
+
+    function askNotificationPermission() {
+      try {
+        if (typeof Notification === 'undefined' || Notification.permission !== 'default') return;
+        var p = Notification.requestPermission(function () {});
+        if (p && p.catch) p.catch(function () {});
+      } catch (e) {}
+    }
+
+    function renderAlarmToggle() {
+      var btn = $('alarmToggle');
+      if (!btn) return;
+      btn.className = 'alarm-toggle' + (alarmEnabled ? ' is-on' : '');
+      btn.setAttribute('aria-pressed', alarmEnabled ? 'true' : 'false');
+      btn.innerHTML = (alarmEnabled ? '🔔' : '🔕') + ' 당일 알람 <b id="alarmToggleState">' + (alarmEnabled ? '켜짐' : '꺼짐') + '</b>';
+    }
+
+    function setAlarmEnabled(on) {
+      alarmEnabled = !!on;
+      try { localStorage.setItem(ALARM_KEY, alarmEnabled ? '1' : '0'); } catch (e) {}
+      renderAlarmToggle();
+      if (alarmEnabled) {
+        unlockAudio();
+        askNotificationPermission();
+        /* 켜는 시점의 오늘 예약은 새 기준선으로 삼아, 꺼져 있던 동안 들어온 예약이 몰려 울리지 않게 */
+        alarmSeeded = false;
+        if (state.data) alarmCheckData(state.data); else fetchTodayForAlarm();
+        toast('당일 예약 알람을 켰습니다.');
+      } else {
+        toast('당일 예약 알람을 껐습니다. (소리·음성·배너·PC 알림 모두 꺼짐)');
+      }
+    }
+
+    function onAlarmToggleClick() {
+      unlockAudio();
+      setAlarmEnabled(!alarmEnabled);
+    }
+
+    /* 테스트: 차임벨 + 한국어 음성 + 빨간 배너 + PC 알림을 지금 한 번 시험 (기준선·알람 목록과 무관) */
+    function testAlarmNow() {
+      unlockAudio();
+      askNotificationPermission();
+      var p = (state.data && state.data.pros && state.data.pros[0]) || { name: '최서인', badge: '오전' };
+      var sample = {
+        test: true, key: 'test-' + Date.now() + '-' + (++alarmSeq),
+        proName: p.name || '최서인', start: '16:20', end: '17:00', count: 2,
+        name: '테스트 회원', last4: '0000', lh: false
+      };
+      playChime();
+      speakText('당일 예약 알람 테스트입니다. ' + alarmVoiceText(sample));
+      showAlarmBanner(sample);
+      notifyDesktop(sample);
+    }
+
+    function resetAlarmState() {
+      alarmSeeded = false; alarmKnownDate = ''; knownTodayBookings.clear(); alarmSuppress = {};
+      alarmAlerts = []; renderAlarmBanner(); alarmFetchBusy = false; alarmHiddenRev = null;
+      try { if (window.speechSynthesis && speechSynthesis.cancel) speechSynthesis.cancel(); } catch (e) {}
+    }
+
+    /* 창이 숨겨져 있을 때(최소화·다른 창 뒤)는 Live 가 멈추므로, 3초마다 rev 만 확인해 오늘 데이터를 다시 봅니다. */
+    function alarmHiddenTick() {
+      if (!alarmEnabled || !state.pin || !state.data || !alarmSeeded) return;
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') { alarmHiddenRev = null; return; }
+      if (alarmHiddenBusy) return;
+      alarmHiddenBusy = true;
+      LessonCore.Backend.getLessonRev().then(function (res) {
+        alarmHiddenBusy = false;
+        var rev = (res && typeof res === 'object') ? res.rev : res;
+        if (rev === null || rev === undefined) return;
+        if (alarmHiddenRev === null) { alarmHiddenRev = rev; return; }
+        if (String(rev) === String(alarmHiddenRev)) return;
+        alarmHiddenRev = rev;
+        fetchTodayForAlarm();
+      }, function () { alarmHiddenBusy = false; });
     }
 
     /* ────────────────────────── 예약불가 목록 ────────────────────────── */
@@ -3107,6 +3523,7 @@
         btn.disabled = false;
         btn.textContent = '대리 예약 저장';
         if (!res || !res.ok) { toast((res && res.message) || '대리 예약에 실패했습니다.'); return; }
+        suppressAlarmFor(payload.pro, payload.date, payload.time, payload.name);   // 방금 본인이 넣은 오늘 예약은 알람 제외
         toast(res.message || '대리 예약을 저장했습니다.');
         closeSheets();
         loadData(state.data ? state.data.week.start : '');
@@ -3294,6 +3711,8 @@
       var btn = $('rsSubmit');
       if (btn) { btn.disabled = true; btn.textContent = '변경하는 중…'; }
       var payload = { pro: state.pro, date: meta.date, time: rs.range.start, newTime: rs.picked };
+      var rsFound0 = slotAt(rs.range.start);
+      var rsName = (rsFound0 && rsFound0.s && rsFound0.s.n) ? rsFound0.s.n : '';
       callServer('adminRescheduleLesson', [state.pin, payload], function (res) {
         if (!res || !res.ok) {
           toast((res && res.message) || '시간 변경에 실패했습니다.');
@@ -3307,6 +3726,7 @@
           if ($('rsSubmit')) { $('rsSubmit').disabled = false; $('rsSubmit').textContent = label; }
           return;
         }
+        suppressAlarmFor(payload.pro, payload.date, payload.newTime, rsName);   // 방금 본인이 옮긴 오늘 예약은 알람 제외
         toast(res.message || '예약 시간이 변경되었습니다.');
         closeSheets();
         loadData(state.data ? state.data.week.start : '');
@@ -3984,6 +4404,19 @@
       $('exportBtn').addEventListener('click', exportBackup);
       $('gdrBtn').addEventListener('click', openGdrSheet);
 
+      /* 당일 예약 알람 컨트롤 */
+      $('alarmToggle').addEventListener('click', onAlarmToggleClick);
+      $('alarmTest').addEventListener('click', testAlarmNow);
+      $('sameDayAlertBanner').addEventListener('click', function (e) {
+        var ack = closest(e.target, '[data-alarm-ack]');
+        if (ack) { ackAlarm(ack.getAttribute('data-alarm-ack')); return; }
+        if (closest(e.target, '#alarmAckAll')) ackAllAlarms();
+      });
+      /* 첫 터치·클릭에서 오디오 잠금을 풀어 둡니다 */
+      document.addEventListener('pointerdown', function () { unlockAudio(); }, true);
+      document.addEventListener('keydown', function () { unlockAudio(); }, true);
+      setInterval(alarmHiddenTick, 3000);
+
       document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { closeConfirm(); closeSheets(); }
       });
@@ -4112,7 +4545,13 @@
           confirmDialog: confirmDialog,
           applyFresh: applyFresh,
           silentRefresh: silentRefresh,
-          renderLive: renderLive
+          renderLive: renderLive,
+          alarmCheckData: alarmCheckData,
+          alarmTestNow: testAlarmNow,
+          alarmState: function () {
+            return { enabled: alarmEnabled, seeded: alarmSeeded, knownDate: alarmKnownDate,
+                     knownCount: knownTodayBookings.size, alerts: alarmAlerts.length };
+          }
         }
       };
     }
