@@ -1740,6 +1740,7 @@
     function renderAlarmToggle() {
       var btn = $('alarmToggle');
       if (!btn) return;
+      try { keepAliveSync(); } catch (e) {}   // 당일 알람 켜짐 여부에 맞춰 절전 방지(무음 오디오) 시작/정지
       btn.className = 'alarm-toggle' + (alarmEnabled ? ' is-on' : '');
       btn.setAttribute('aria-pressed', alarmEnabled ? 'true' : 'false');
       btn.innerHTML = (alarmEnabled ? '🔔' : '🔕') + ' 당일 알람 <b id="alarmToggleState">' + (alarmEnabled ? '켜짐' : '꺼짐') + '</b>'
@@ -1764,7 +1765,7 @@
       var btn = $('alarmToggle');
       if (!btn) return;
       var synced = lastAlarmSyncAt ? ('마지막 확인 ' + alarmHms(lastAlarmSyncAt)) : '아직 확인 전';
-      btn.title = ALARM_TOGGLE_TITLE + '\n' + alarmLiveStatusText() + ' · ' + synced;
+      btn.title = ALARM_TOGGLE_TITLE + '\n' + alarmLiveStatusText() + ' · ' + synced + '\n' + keepAliveTitleText();
     }
     function setAlarmLiveStatus(st) {
       if (alarmLiveStatus === st) return;
@@ -4642,6 +4643,134 @@
       }
     }
 
+    /* ────────────────────────── 절전 방지 KeepAlive (0dB 무음 오디오 유지) ──────────────────────────
+     *  · 당일 알람이 켜져 있을 때만: 차임벨(audioCtx)과 별개의 AudioContext 에서 1초짜리 전부 0 인
+     *    무음 AudioBuffer 를 loop 재생합니다. 브라우저가 이 탭을 '소리를 내는 활성 미디어 탭'으로 인식해
+     *    최소화·백그라운드에서도 타이머를 잠재우지 않게 하는 용도입니다. (귀에 들리는 소리 0 · 외부 파일 0 · 트래픽 0 · DB 0)
+     *  · 자동재생 정책: 사용자가 탭을 처음 누를 때(pointerdown·keydown)와 당일 알람을 켤 때 resume().
+     *  · 보조: navigator.wakeLock.request('screen') (지원 브라우저만, 실패는 조용히 무시, 화면 복귀 시 재요청).
+     *  · 모든 동작 try/catch — 오디오 차단·미지원 환경에서도 콘솔 오류 0. */
+    var KEEPALIVE_GAIN = 0.00001;          // 0 은 일부 브라우저가 무시할 수 있어 극소치 (버퍼가 전부 0 이라 실제 출력은 완전 무음)
+    var keepAliveCtx = null;               // 차임벨 audioCtx 와 완전히 별개인 컨텍스트
+    var keepAliveSrc = null;               // 무음 AudioBufferSourceNode (loop)
+    var keepAliveGain = null;
+    var keepAliveGestureUnlocked = false;  // 사용자가 탭을 한 번 눌렀는지(자동재생 잠금 해제)
+    var keepAliveWakeLock = null;
+    var keepAliveWakePending = false;
+    var keepAliveBuildCount = 0;
+    var keepAliveStopCount = 0;
+
+    function keepAliveSupported() { return !!(window.AudioContext || window.webkitAudioContext); }
+    function keepAliveIsPlaying() { return !!(keepAliveSrc && keepAliveCtx && keepAliveCtx.state === 'running'); }
+    function keepAliveStateText() {
+      if (!alarmEnabled) return '절전 방지 꺼짐 (알람 꺼짐)';
+      if (keepAliveIsPlaying()) return '절전 방지 유지 중 · 무음 오디오 0dB' + (keepAliveWakeLock ? ' + 화면 잠금 방지' : '');
+      if (!keepAliveSupported()) return '절전 방지 미지원(이 브라우저)';
+      return '절전 방지 대기 (화면을 한 번 누르면 시작)';
+    }
+    function keepAliveTitleText() { return '🛡️ ' + keepAliveStateText(); }
+    function keepAliveRefreshTitle() { try { renderAlarmLiveStatus(); } catch (e) {} }
+
+    /* 1초 · 전부 0 인 무음 버퍼를 loop 재생하는 별도 컨텍스트를 만든다(없을 때만). */
+    function keepAliveBuild() {
+      if (keepAliveCtx && keepAliveCtx.state !== 'closed') return true;
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      var ctx = new AC();
+      var sr = ctx.sampleRate || 44100;
+      var buf = ctx.createBuffer(1, Math.max(1, Math.floor(sr)), sr);   // 0 으로 채워진 무음 버퍼
+      var src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      var g = ctx.createGain();
+      g.gain.value = KEEPALIVE_GAIN;
+      src.connect(g);
+      g.connect(ctx.destination);
+      try { src.start(0); } catch (e) {}
+      keepAliveCtx = ctx; keepAliveSrc = src; keepAliveGain = g;
+      keepAliveBuildCount += 1;
+      return true;
+    }
+    function keepAliveTryResume() {
+      try {
+        if (!keepAliveCtx || keepAliveCtx.state !== 'suspended') return;
+        var pr = keepAliveCtx.resume();
+        if (pr && pr.then) pr.then(keepAliveRefreshTitle, function () {});
+      } catch (e) {}
+    }
+    function keepAliveRequestWake() {
+      try {
+        if (!alarmEnabled || keepAliveWakeLock || keepAliveWakePending) return;
+        if (!navigator.wakeLock || !navigator.wakeLock.request) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        keepAliveWakePending = true;
+        var p = navigator.wakeLock.request('screen');
+        if (!p || !p.then) { keepAliveWakePending = false; return; }
+        p.then(function (lock) {
+          keepAliveWakePending = false;
+          if (!alarmEnabled) { try { lock.release(); } catch (e) {} return; }
+          keepAliveWakeLock = lock;
+          try { lock.addEventListener('release', function () { if (keepAliveWakeLock === lock) { keepAliveWakeLock = null; keepAliveRefreshTitle(); } }); } catch (e) {}
+          keepAliveRefreshTitle();
+        }, function () { keepAliveWakePending = false; });
+      } catch (e) { keepAliveWakePending = false; }
+    }
+    function keepAliveReleaseWake() {
+      var lock = keepAliveWakeLock;
+      keepAliveWakeLock = null;
+      if (lock) { try { var r = lock.release(); if (r && r.catch) r.catch(function () {}); } catch (e) {} }
+    }
+    function keepAliveStop() {
+      keepAliveReleaseWake();
+      keepAliveStopCount += 1;
+      var src = keepAliveSrc, ctx = keepAliveCtx;
+      keepAliveSrc = null; keepAliveGain = null; keepAliveCtx = null;
+      try { if (src) { try { src.stop(0); } catch (e) {} try { src.disconnect(); } catch (e) {} } } catch (e) {}
+      try { if (ctx && ctx.state !== 'closed' && ctx.close) { var cp = ctx.close(); if (cp && cp.catch) cp.catch(function () {}); } } catch (e) {}
+    }
+    /* 알람 상태에 맞춰 시작/정지. 알람이 켜져 있으면 컨텍스트를 준비하고, 첫 제스처 뒤에는 재생을 재개한다. */
+    function keepAliveSync() {
+      try {
+        if (!alarmEnabled) {
+          if (keepAliveCtx || keepAliveSrc || keepAliveWakeLock || keepAliveWakePending) { keepAliveStop(); keepAliveRefreshTitle(); }
+          else keepAliveRefreshTitle();
+          return;
+        }
+        if (!keepAliveBuild()) { keepAliveRefreshTitle(); return; }
+        if (keepAliveGestureUnlocked) { keepAliveTryResume(); keepAliveRequestWake(); }
+      } catch (e) {}
+      keepAliveRefreshTitle();
+    }
+    function keepAliveOnGesture() {
+      keepAliveGestureUnlocked = true;
+      try {
+        if (!alarmEnabled) return;
+        if (!keepAliveCtx) keepAliveBuild();
+        keepAliveTryResume();
+        keepAliveRequestWake();
+        keepAliveRefreshTitle();
+      } catch (e) {}
+    }
+    function keepAliveOnVisible() {
+      try {
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+        if (!alarmEnabled) return;
+        keepAliveGestureUnlocked = true;   // 복귀 자체도 사용자 활성으로 보고 재개 시도
+        if (!keepAliveCtx) keepAliveBuild();
+        keepAliveTryResume();
+        keepAliveRequestWake();
+        keepAliveRefreshTitle();
+      } catch (e) {}
+    }
+    if (typeof document !== 'undefined') {
+      try {
+        document.addEventListener('pointerdown', keepAliveOnGesture, true);
+        document.addEventListener('keydown', keepAliveOnGesture, true);
+        document.addEventListener('visibilitychange', keepAliveOnVisible);
+      } catch (e) {}
+      try { keepAliveSync(); } catch (e) {}
+    }
+
     if (typeof window !== 'undefined') {
       window.ADMIN_APP = {
         buildGridHTML: buildGridHTML,
@@ -4769,7 +4898,28 @@
           onAlarmWake: onAlarmWake,
           alarmBgTick: alarmBgTick,
           alarmMonitorRealtime: alarmMonitorRealtime,
-          alarmRealtimeState: alarmRealtimeState
+          alarmRealtimeState: alarmRealtimeState,
+          keepAliveSync: keepAliveSync,
+          keepAliveState: function () {
+            var peak = null;
+            try {
+              if (keepAliveSrc && keepAliveSrc.buffer) {
+                var ch = keepAliveSrc.buffer.getChannelData(0); peak = 0;
+                for (var i = 0; i < ch.length; i++) { var a = ch[i] < 0 ? -ch[i] : ch[i]; if (a > peak) peak = a; }
+              }
+            } catch (e) { peak = null; }
+            return {
+              enabled: alarmEnabled, supported: keepAliveSupported(), built: !!keepAliveCtx,
+              buildCount: keepAliveBuildCount, stopCount: keepAliveStopCount, ctxState: keepAliveCtx ? keepAliveCtx.state : 'none',
+              loopPlaying: !!(keepAliveSrc && keepAliveSrc.loop), playing: keepAliveIsPlaying(),
+              bufferSeconds: (keepAliveSrc && keepAliveSrc.buffer) ? keepAliveSrc.buffer.duration : 0,
+              bufferPeak: peak, gain: keepAliveGain ? keepAliveGain.gain.value : null,
+              separateFromChime: !!keepAliveCtx && keepAliveCtx !== audioCtx,
+              wakeLockHeld: !!keepAliveWakeLock, wakeLockPending: keepAliveWakePending,
+              gestureUnlocked: keepAliveGestureUnlocked, title: keepAliveTitleText()
+            };
+          },
+          KEEPALIVE_GAIN: KEEPALIVE_GAIN
         }
       };
     }
