@@ -538,10 +538,15 @@
 
     /* ── 당일 예약 알람 (상단 토글·테스트 + 고정 빨간 배너) ── */
     .alarm-bar{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:0 0 8px;flex-wrap:wrap;}
-    .alarm-toggle{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--danger);background:var(--danger-soft);color:var(--danger);
+    .alarm-toggle{position:relative;display:inline-flex;align-items:center;gap:5px;border:1px solid var(--danger);background:var(--danger-soft);color:var(--danger);
       border-radius:999px;padding:6px 12px;font-size:11.5px;font-weight:800;line-height:1.25;letter-spacing:-.01em;white-space:nowrap;box-shadow:var(--shadow);}
     .alarm-toggle b{font-weight:900;}
     .alarm-toggle:not(.is-on){border-color:var(--line);background:#fff;color:var(--muted);}
+    /* 실시간 연결 상태 1점(레이아웃 공간 0, 버튼 오른쪽 위 모서리) — hover 시 툴팁은 버튼 title */
+    .alarm-live-dot{position:absolute;top:-3px;right:-2px;width:9px;height:9px;border-radius:50%;pointer-events:none;
+      background:#9CA3AF;border:1.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.05);}
+    .alarm-live-dot.is-live{background:#16A34A;}
+    .alarm-live-dot.is-down{background:#DC2626;}
     .alarm-test{border:1px solid var(--line);background:#fff;color:var(--ink-2);border-radius:999px;padding:6px 11px;
       font-size:11.5px;font-weight:800;line-height:1.25;white-space:nowrap;box-shadow:var(--shadow);}
     .alarm-test:active{background:var(--green-soft);}
@@ -1388,6 +1393,16 @@
     var ALARM_REPEAT_MAX = 10;
     var alarmRepeatTimer = null;
     var alarmRepeatCount = 0;
+    /* 절전·최소화 뒤 복귀 대비: 복귀 즉시 재확인(10초 이상 지났을 때) · 30초 보완 폴링 · realtime 5초 재구독 */
+    var ALARM_WAKE_STALE_MS = 10000;    // 탭 복귀(visibilitychange·focus·pageshow) 시 즉시 확인 기준
+    var ALARM_BG_MS = 30000;            // realtime 정상일 때 가벼운 보완 확인 간격
+    var ALARM_RECONNECT_MS = 5000;      // realtime 끊김 → 자동 재구독까지 기다리는 시간
+    var lastAlarmSyncAt = 0;            // 오늘 데이터를 마지막으로 확인한 시각(ms)
+    var alarmLiveStatus = 'idle';       // 'live' 정상 · 'down' 끊김(재연결 중) · 'idle' 준비 전
+    var alarmWsDown = false;
+    var alarmWsReconnectTimer = null;
+    var alarmWsReconnectCount = 0;
+    var ALARM_TOGGLE_TITLE = '켜면 오늘 새 예약이 들어올 때 차임벨·한국어 음성·빨간 배너·PC 알림이 울립니다. 끄면 모두 꺼집니다.';
 
     function todayInDays(data) {
       if (!data || !data.days) return -1;
@@ -1445,6 +1460,8 @@
       LessonCore.Backend.adminGetData(state.pin, '').then(function (res) {
         alarmFetchBusy = false;
         if (!res || !res.ok) return;
+        lastAlarmSyncAt = Date.now();
+        if (todayInDays(res) < 0) { renderAlarmLiveStatus(); return; }   // 오늘 데이터가 없으면 재요청 루프 방지
         alarmCheckData(res);
       }, function () { alarmFetchBusy = false; });
     }
@@ -1463,6 +1480,8 @@
 
     function alarmProcessSnapshot(bundles, today) {
       var now = Date.now();
+      lastAlarmSyncAt = now;
+      renderAlarmLiveStatus();
       for (var k in alarmSuppress) {
         if (Object.prototype.hasOwnProperty.call(alarmSuppress, k) && alarmSuppress[k] < now) delete alarmSuppress[k];
       }
@@ -1723,7 +1742,106 @@
       if (!btn) return;
       btn.className = 'alarm-toggle' + (alarmEnabled ? ' is-on' : '');
       btn.setAttribute('aria-pressed', alarmEnabled ? 'true' : 'false');
-      btn.innerHTML = (alarmEnabled ? '🔔' : '🔕') + ' 당일 알람 <b id="alarmToggleState">' + (alarmEnabled ? '켜짐' : '꺼짐') + '</b>';
+      btn.innerHTML = (alarmEnabled ? '🔔' : '🔕') + ' 당일 알람 <b id="alarmToggleState">' + (alarmEnabled ? '켜짐' : '꺼짐') + '</b>'
+        + '<i id="alarmLiveDot" class="alarm-live-dot is-' + alarmLiveStatus + '" aria-hidden="true"></i>';
+      renderAlarmLiveStatus();
+    }
+
+    /* ── 실시간 연결 1점 + 툴팁(버튼 title) ── */
+    function alarmLiveStatusText() {
+      if (alarmLiveStatus === 'live') return '실시간 연결 정상';
+      if (alarmLiveStatus === 'down') return '실시간 재연결 중…';
+      return '실시간 연결 준비 중';
+    }
+    function alarmHms(ms) {
+      var d = new Date(ms);
+      function p(n) { return (n < 10 ? '0' : '') + n; }
+      return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+    }
+    function renderAlarmLiveStatus() {
+      var dot = $('alarmLiveDot');
+      if (dot) dot.className = 'alarm-live-dot is-' + alarmLiveStatus;
+      var btn = $('alarmToggle');
+      if (!btn) return;
+      var synced = lastAlarmSyncAt ? ('마지막 확인 ' + alarmHms(lastAlarmSyncAt)) : '아직 확인 전';
+      btn.title = ALARM_TOGGLE_TITLE + '\n' + alarmLiveStatusText() + ' · ' + synced;
+    }
+    function setAlarmLiveStatus(st) {
+      if (alarmLiveStatus === st) return;
+      alarmLiveStatus = st;
+      renderAlarmLiveStatus();
+    }
+
+    /* ── realtime 상태 감시 + 5초 뒤 자동 재구독 ── */
+    function alarmRealtimeState() {
+      try {
+        if (typeof LessonCore === 'undefined' || !LessonCore || !LessonCore.Live || !LessonCore.Live.state) return null;
+        return LessonCore.Live.state();
+      } catch (e) { return null; }
+    }
+    function alarmRealtimeReady() {
+      var st = alarmRealtimeState();
+      return !!(st && st.started && st.wsReady);
+    }
+    function clearAlarmReconnectTimer() {
+      if (alarmWsReconnectTimer !== null) { clearTimeout(alarmWsReconnectTimer); alarmWsReconnectTimer = null; }
+    }
+    function alarmMonitorRealtime() {
+      if (!state.pin || !state.data) return;
+      var st = alarmRealtimeState();
+      if (!st || !st.started) { setAlarmLiveStatus('idle'); return; }
+      if (st.wsReady) {
+        var wasDown = alarmWsDown;
+        alarmWsDown = false;
+        clearAlarmReconnectTimer();
+        var recovered = wasDown && alarmWsReconnectCount > 0;
+        alarmWsReconnectCount = 0;
+        setAlarmLiveStatus('live');
+        /* 재구독으로 연결이 돌아오면 오늘 예약을 1회 즉시 확인 */
+        if (recovered) fetchTodayForAlarm();
+        return;
+      }
+      /* CHANNEL_ERROR / TIMED_OUT / CLOSED 와 같은 끊김(wsReady=false) */
+      if (!alarmWsDown) { alarmWsDown = true; setAlarmLiveStatus('down'); }
+      if (alarmWsReconnectTimer === null) {
+        alarmWsReconnectTimer = setTimeout(alarmRetrySubscribe, ALARM_RECONNECT_MS);
+      }
+    }
+    function alarmRetrySubscribe() {
+      alarmWsReconnectTimer = null;
+      if (!state.pin || !state.data) return;
+      var st = alarmRealtimeState();
+      if (!st || !st.started || st.wsReady) return;
+      alarmWsReconnectCount += 1;
+      var prevRev = (st.lastRev !== null && st.lastRev !== undefined) ? st.lastRev : null;
+      try {
+        LessonCore.Live.stop();
+        LessonCore.Live.start({ onRev: silentRefresh });
+        /* 재구독으로 lastRev 가 초기화되면 끊김 중 3초 rev 폴링 대체 경로가 멈추므로 이전 rev 를 되살린다 */
+        if (prevRev !== null) LessonCore.Live.setRev(prevRev);
+        if (LessonCore.Live.check) LessonCore.Live.check();
+      } catch (e) {}
+      /* 다음 tick(1초)에서도 끊겨 있으면 alarmMonitorRealtime 이 다시 5초 타이머를 건다 */
+    }
+
+    /* 1초 tick: realtime 감시 + 30초 보완 폴링(필요할 때만 admin_get_data 1회) */
+    function alarmBgTick() {
+      alarmMonitorRealtime();
+      if (!HAS_SERVER || !state.pin || !state.data || !alarmEnabled) return;
+      if (alarmFetchBusy) return;
+      var since = Date.now() - lastAlarmSyncAt;
+      if (since >= ALARM_BG_MS || (!alarmRealtimeReady() && since >= ALARM_WAKE_STALE_MS)) {
+        fetchTodayForAlarm();
+      }
+    }
+
+    /* 탭이 다시 보이거나 창에 포커스가 오면(절전 복귀 포함) 10초 이상 지났을 때 즉시 오늘 예약 확인 */
+    function onAlarmWake() {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!HAS_SERVER || !state.pin || !state.data || !alarmEnabled) return;
+      if (alarmFetchBusy) return;
+      if (Date.now() - lastAlarmSyncAt < ALARM_WAKE_STALE_MS) return;
+      fetchTodayForAlarm();
     }
 
     function setAlarmEnabled(on) {
@@ -1771,6 +1889,8 @@
       alarmSeeded = false; alarmKnownDate = ''; knownTodayBookings.clear(); alarmSuppress = {};
       alarmAlerts = []; alarmRepeatCount = 0; clearAlarmRepeatTimer();
       renderAlarmBanner(); alarmFetchBusy = false; alarmHiddenRev = null;
+      lastAlarmSyncAt = 0; alarmWsDown = false; alarmWsReconnectCount = 0;
+      clearAlarmReconnectTimer(); alarmLiveStatus = 'idle';
       try { if (window.speechSynthesis && speechSynthesis.cancel) speechSynthesis.cancel(); } catch (e) {}
     }
 
@@ -4493,6 +4613,13 @@
       document.addEventListener('pointerdown', function () { unlockAudio(); }, true);
       document.addEventListener('keydown', function () { unlockAudio(); }, true);
       setInterval(alarmHiddenTick, 3000);
+      /* 절전·최소화 복귀 즉시 확인 + realtime 재연결 감시 + 30초 보완 폴링 */
+      document.addEventListener('visibilitychange', function () {
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') onAlarmWake();
+      });
+      window.addEventListener('focus', onAlarmWake);
+      window.addEventListener('pageshow', onAlarmWake);
+      setInterval(alarmBgTick, 1000);
 
       document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { closeConfirm(); closeSheets(); }
@@ -4629,10 +4756,20 @@
             return { enabled: alarmEnabled, seeded: alarmSeeded, knownDate: alarmKnownDate,
                      knownCount: knownTodayBookings.size, alerts: alarmAlerts.length,
                      repeatCount: alarmRepeatCount, repeatMax: ALARM_REPEAT_MAX, repeatMs: ALARM_REPEAT_MS,
-                     repeatRunning: alarmRepeatTimer !== null };
+                     repeatRunning: alarmRepeatTimer !== null,
+                     lastSyncAt: lastAlarmSyncAt, liveStatus: alarmLiveStatus,
+                     wsDown: alarmWsDown, wsReconnectCount: alarmWsReconnectCount,
+                     reconnectPending: alarmWsReconnectTimer !== null };
           },
           ALARM_REPEAT_MS: ALARM_REPEAT_MS,
-          ALARM_REPEAT_MAX: ALARM_REPEAT_MAX
+          ALARM_REPEAT_MAX: ALARM_REPEAT_MAX,
+          ALARM_WAKE_STALE_MS: ALARM_WAKE_STALE_MS,
+          ALARM_BG_MS: ALARM_BG_MS,
+          ALARM_RECONNECT_MS: ALARM_RECONNECT_MS,
+          onAlarmWake: onAlarmWake,
+          alarmBgTick: alarmBgTick,
+          alarmMonitorRealtime: alarmMonitorRealtime,
+          alarmRealtimeState: alarmRealtimeState
         }
       };
     }
