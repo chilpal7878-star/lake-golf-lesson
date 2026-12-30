@@ -451,6 +451,26 @@
       .fc-actions .btn-primary{font-size:14.5px;}
     }
 
+    /* ── v16: 당일 예약 안내 팝업 (당일 예약 차단 중 오늘 날짜를 누르거나 오늘로 예약을 시도할 때) ── */
+    .sameday-pop{position:fixed;inset:0;z-index:95;display:flex;align-items:center;justify-content:center;
+      padding:22px;background:rgba(15,25,19,.5);}
+    .sameday-pop:not([hidden]){animation:fcFade .16s ease;}
+    .sdp-card{background:#fff;border-radius:20px;padding:24px 20px 18px;width:100%;max-width:340px;text-align:center;
+      box-shadow:0 24px 60px rgba(0,0,0,.26);animation:fcPop .2s cubic-bezier(.22,.82,.3,1);}
+    .sdp-icon{width:48px;height:48px;border-radius:50%;background:var(--danger-soft);color:var(--danger);
+      border:1.5px solid #F2CDCA;display:grid;place-items:center;font-size:23px;font-weight:900;margin:0 auto 12px;}
+    .sdp-title{margin:0 0 8px;font-size:18px;font-weight:800;letter-spacing:-.025em;line-height:1.3;color:var(--ink);}
+    .sdp-msg{margin:0 0 18px;font-size:15px;font-weight:700;line-height:1.55;color:var(--ink-2);word-break:keep-all;}
+    .sdp-ok{width:100%;height:50px;border:0;border-radius:14px;background:var(--green);color:#fff;
+      font-size:15.5px;font-weight:800;letter-spacing:-.01em;box-shadow:0 8px 20px rgba(30,107,70,.24);}
+    .sdp-ok:active{background:#175538;}
+    @media (max-width:380px){
+      .sameday-pop{padding:16px;}
+      .sdp-card{padding:20px 16px 15px;}
+      .sdp-title{font-size:17px;}
+      .sdp-msg{font-size:14.5px;}
+    }
+
     /* ── 토스트 ── */
     .toast{position:fixed;left:50%;bottom:calc(26px + env(safe-area-inset-bottom));transform:translate(-50%,16px);
       background:#16261D;color:#fff;font-size:13px;font-weight:700;line-height:1.5;padding:12px 16px;border-radius:13px;
@@ -542,9 +562,18 @@
     <div class="fc-card" id="fcCard"></div>
   </div>
 
+  <div class="sameday-pop" id="sameDayPop" role="dialog" aria-modal="true" aria-labelledby="sdpTitle" hidden>
+    <div class="sdp-card">
+      <div class="sdp-icon" aria-hidden="true">!</div>
+      <h2 class="sdp-title" id="sdpTitle">당일 예약 안내</h2>
+      <p class="sdp-msg">당일 예약은 매장으로 문의해 주세요.</p>
+      <button type="button" class="sdp-ok" id="sdpOk">확인</button>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261224a"></script>
+  <script src="app-core.js?v=20261230a"></script>
   <script>
   (function () {
     'use strict';
@@ -556,6 +585,7 @@
     var state = {
       data: null, pro: null, dayIndex: 0,
       selected: null, loading: false, error: '',
+      allowSameDay: false,   /* v16: 당일 예약 허용 여부 — 서버가 true 를 확인해 줄 때까지 차단(false)으로 봅니다(fail-safe) */
       my: null, myLoading: false, myQuery: null,
       gdr: null, gdrLoading: false, gdrError: ''
     };
@@ -582,6 +612,47 @@
     function addMin(t, n) { return toTime(toMin(t) + num(n)); }
     function num(n) { return Number(n) || 0; }
     function digits(s) { return String(s == null ? '' : s).replace(/\D/g, ''); }
+
+    /* ── v16: 오늘 날짜는 항상 KST(Asia/Seoul) 기준으로 계산합니다 ── */
+    function todayKST() {
+      try {
+        var parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+        var y = '', m = '', d = '';
+        for (var i = 0; i < parts.length; i++) {
+          if (parts[i].type === 'year') y = parts[i].value;
+          else if (parts[i].type === 'month') m = parts[i].value;
+          else if (parts[i].type === 'day') d = parts[i].value;
+        }
+        if (y && m && d) return y + '-' + m + '-' + d;
+      } catch (e) {}
+      var k = new Date(Date.now() + 9 * 3600 * 1000);   /* KST = UTC+9 (서머타임 없음) */
+      var yy = k.getUTCFullYear(), mm = k.getUTCMonth() + 1, dd = k.getUTCDate();
+      return yy + '-' + (mm < 10 ? '0' : '') + mm + '-' + (dd < 10 ? '0' : '') + dd;
+    }
+
+    /* 당일 예약이 차단 중일 때 오늘(KST) 이하 날짜인지 — 서버 확인 전 기본값은 차단(false) */
+    function isSameDayBlocked(date) {
+      if (state.allowSameDay === true) return false;
+      if (!date) return false;
+      return String(date) <= todayKST();
+    }
+
+    /* v16: 당일 예약 안내 팝업 — 확인 버튼 하나, 전화번호·tel 링크 없음 */
+    function showSameDayPopup() {
+      var pop = $('sameDayPop');
+      if (!pop) return;
+      pop.hidden = false;
+      var ok = $('sdpOk');
+      if (ok) { try { ok.focus(); } catch (e) {} }
+    }
+    function closeSameDayPopup() {
+      var pop = $('sameDayPop');
+      if (pop) pop.hidden = true;
+    }
+    function isSameDayPopupOpen() {
+      var pop = $('sameDayPop');
+      return !!(pop && !pop.hidden);
+    }
 
     function rangeText(times) {
       if (!times || !times.length) return '';
@@ -910,6 +981,7 @@
       }
       var keepDate = (state.data && state.data.days[state.dayIndex]) ? state.data.days[state.dayIndex].date : '';
       state.data = res;
+      state.allowSameDay = res.allowSameDay === true;   /* v16: 서버가 true 를 확인해 줄 때까지 차단 */
       if (window.LessonCore && LessonCore.Live) LessonCore.Live.setRev(res.rev);
       if (!res.pros || !res.pros.length) {
         pendingToday = false;
@@ -929,6 +1001,16 @@
         pendingToday = false;
         var ti = todayIndex(res);
         if (ti >= 0) idx = ti;
+      }
+      /* v16: 당일 예약 차단 중 — 초기·기본 선택이 오늘이면 오늘은 건너뛰고 내일(가장 빠른 미래 날)로 엽니다.
+         (초기 로드에서는 팝업을 자동으로 띄우지 않습니다) */
+      if (state.allowSameDay !== true && res.days[idx] && res.days[idx].isToday) {
+        var alt = -1;
+        for (var fa = 0; fa < res.days.length; fa++) {
+          if (!res.days[fa].isPastDay && String(res.days[fa].date) > res.today) { alt = fa; break; }
+        }
+        if (alt >= 0) idx = alt;
+        else if (res.week && res.week.next) { loadWeek(res.week.next); return; }
       }
       state.dayIndex = idx;
       state.selected = null;
@@ -954,14 +1036,19 @@
     function applyFresh(res) {
       if (!res || !res.ok) return false;
       if (!res.pros || !res.pros.length) return false;
+      var prevAllow = state.allowSameDay === true;
+      var nextAllow = res.allowSameDay === true;
       if (state.data && dataSig(res) === dataSig(state.data)) {
         state.data = res;          // rev·now 등 메타만 갱신 (화면에 보이는 내용은 같음)
+        state.allowSameDay = nextAllow;
+        handleAllowChange(prevAllow, nextAllow);
         return true;
       }
       var keepPro = state.pro;
       var keepDate = (state.data && state.data.days[state.dayIndex]) ? state.data.days[state.dayIndex].date : '';
       var keepSelected = state.selected;   // 예약 시트가 열려 있어도 선택은 유지
       state.data = res;
+      state.allowSameDay = nextAllow;
       if (!keepPro || !res.grid[keepPro]) state.pro = res.pros[0].id;
       var idx = -1;
       if (keepDate) for (var k = 0; k < res.days.length; k++) if (res.days[k].date === keepDate) idx = k;
@@ -969,7 +1056,34 @@
       state.dayIndex = idx;
       state.selected = keepSelected;
       renderAll();
+      handleAllowChange(prevAllow, nextAllow);
       return true;
+    }
+
+    /* v16: 당일 예약 허용/차단이 실시간으로 바뀌었을 때(lesson-sync) 화면을 맞춥니다.
+       허용→차단: 오늘 날짜로 열려 있던 예약 시트·최종 확인을 닫고 [당일 예약 안내] 팝업을 띄웁니다.
+       차단→허용: 오늘 날짜를 그대로 고를 수 있게 됩니다(아무것도 닫지 않음). */
+    function handleAllowChange(prevAllow, nextAllow) {
+      if (prevAllow === nextAllow || nextAllow) return;
+      var todayK = todayKST();
+      var selDay = (state.data && state.data.days[state.dayIndex]) || null;
+      var onBlockedDay = !!(state.selected && selDay && String(selDay.date) <= todayK);
+      if (isFinalConfirmOpen() && onBlockedDay) {
+        closeFinalConfirm();
+        closeSheets();
+        showSameDayPopup();
+        return;
+      }
+      var sheet = $('bookingSheet');
+      if (sheet && sheet.classList.contains('is-on') && onBlockedDay) {
+        closeSheets();
+        showSameDayPopup();
+        return;
+      }
+      if (onBlockedDay) {
+        state.selected = null;
+        renderGrid();
+      }
     }
 
     /* 내 예약 시트가 열려 있고 이미 조회한 결과가 있으면 결과만 조용히 새로고침
@@ -1030,6 +1144,7 @@
     /* '오늘' 버튼: 이번 주로 돌아와 오늘 날짜 탭을 엽니다 */
     function goToday() {
       if (!HAS_SERVER) return;
+      if (isSameDayBlocked(todayKST())) { showSameDayPopup(); return; }   /* v16: 차단 중이면 오늘을 열지 않고 안내 */
       if (state.data && state.data.week.index === 0) {
         var ti = todayIndex(state.data);
         if (ti >= 0) {
@@ -1043,8 +1158,17 @@
     }
 
     function pickInitialDay(data) {
-      for (var i = 0; i < data.days.length; i++) if (data.days[i].date === data.today) return i;
-      for (var j = 0; j < data.days.length; j++) if (!data.days[j].isPastDay) return j;
+      var todayK = todayKST();
+      if (data && data.allowSameDay === true) {
+        for (var i = 0; i < data.days.length; i++) if (data.days[i].date === data.today) return i;
+      }
+      /* v16: 차단 중(또는 서버 확인 전)에는 오늘을 건너뛰고 가장 빠른 미래 날(내일)을 기본 선택으로 */
+      for (var j = 0; j < data.days.length; j++) {
+        if (data.days[j].isPastDay) continue;
+        if (String(data.days[j].date) <= todayK) continue;
+        return j;
+      }
+      for (var m = 0; m < data.days.length; m++) if (!data.days[m].isPastDay) return m;
       return 0;
     }
 
@@ -1066,6 +1190,9 @@
     function onSlotSelect(time) {
       var day = currentDay();
       if (!day) return;
+      var meta = currentMeta();
+      /* v16: 당일 예약 차단 중 오늘 날짜 칸을 누르면 예약 시트 대신 [당일 예약 안내] 팝업 */
+      if (meta && isSameDayBlocked(meta.date)) { state.selected = null; renderGrid(); showSameDayPopup(); return; }
       // 메인 시간표에서는 칸만 고르고, 1타임/2타임은 예약 확인 모달에서 명시적으로 선택합니다.
       state.selected = { t: time, duration: null };
       renderGrid();
@@ -1086,6 +1213,7 @@
     function openBookingSheet() {
       var meta = currentMeta(), sel = state.selected;
       if (!meta || !sel) return;
+      if (isSameDayBlocked(meta.date)) { closeSheets(); showSameDayPopup(); return; }
       sel.duration = null;   // 모달을 열 때마다 항상 '선택 전' 상태로 시작
       var p = proOf(state.pro);
       var saved = loadMember();
@@ -1240,6 +1368,9 @@
     }
 
     function submitBooking() {
+      var meta2 = currentMeta();
+      /* v16: 차단 중에는 오늘 날짜 예약을 제출하지 않고 [당일 예약 안내] 팝업 */
+      if (meta2 && isSameDayBlocked(meta2.date)) { closeFinalConfirm(); closeSheets(); showSameDayPopup(); return; }
       var sel = state.selected;
       var chosen = sel && (sel.duration === 1 || sel.duration === 2) ? sel.duration : 0;
       // 수업 길이를 고르지 않았으면 서버로 아무것도 보내지 않고 안내만 합니다 (프로그램적으로 눌러도 막힘).
@@ -1410,6 +1541,13 @@
     function doSubmitBooking(payload) {
       var go = $('fcGo');
       if (fcBusy) return;
+      /* v16: 차단 중 오늘 날짜는 서버로 보내지 않고 [당일 예약 안내] 팝업 (직접 호출 방어) */
+      if (isSameDayBlocked(payload && payload.date)) {
+        closeFinalConfirm();
+        closeSheets();
+        showSameDayPopup();
+        return;
+      }
       if (go && go.disabled) return;
       fcBusy = true;
       if (go) { go.disabled = true; go.textContent = '예약하는 중…'; }
@@ -1420,6 +1558,14 @@
         if (!res || !res.ok) {
           closeFinalConfirm();
           syncBookingSheet();
+          /* v16: 서버가 당일 예약을 막은 경우(다른 기기에서 방금 차단) — 안내 팝업 + 시간표 갱신 */
+          if (res && res.code === 'SAME_DAY_BLOCKED') {
+            state.allowSameDay = false;
+            closeSheets();
+            loadWeek(state.data ? state.data.week.start : '');
+            showSameDayPopup();
+            return;
+          }
           toast((res && res.message) || '예약에 실패했습니다. 잠시 후 다시 시도해 주세요.');
           if (res && (res.code === 'SLOT_TAKEN' || res.code === 'PAST_SLOT' || res.code === 'INVALID_DURATION' || res.code === 'INVALID_TIME'
             || res.code === 'DAILY_LIMIT' || res.code === 'ADJACENT_BOOKING'
@@ -1861,7 +2007,11 @@
       $('dayTabs').addEventListener('click', function (e) {
         var btn = closest(e.target, '[data-day]');
         if (!btn) return;
-        state.dayIndex = Number(btn.getAttribute('data-day'));
+        var dayIdx = Number(btn.getAttribute('data-day'));
+        var meta = (state.data && state.data.days) ? state.data.days[dayIdx] : null;
+        /* v16: 당일 예약 차단 중 오늘 날짜 탭을 누르면 [당일 예약 안내] 팝업 */
+        if (meta && isSameDayBlocked(meta.date)) { showSameDayPopup(); return; }
+        state.dayIndex = dayIdx;
         state.selected = null;
         renderAll();
       });
@@ -1882,6 +2032,9 @@
       $('btnGdr').addEventListener('click', openGdrSheet);
       $('btnMy').addEventListener('click', openMySheet);
       $('backdrop').addEventListener('click', closeSheets);
+      /* v16: 당일 예약 안내 팝업 — 확인 버튼(또는 바깥 어두운 배경)으로 닫기 */
+      if ($('sdpOk')) $('sdpOk').addEventListener('click', closeSameDayPopup);
+      if ($('sameDayPop')) $('sameDayPop').addEventListener('click', function (e) { if (e.target === $('sameDayPop')) closeSameDayPopup(); });
 
       $('finalConfirm').addEventListener('click', function (e) {
         if (e.target === $('finalConfirm')) closeFinalConfirm();   // 바깥(어두운 배경) 클릭 = 다시 확인
@@ -1889,6 +2042,8 @@
 
       document.addEventListener('keydown', function (e) {
         if (e.key !== 'Escape') return;
+        /* v16: 당일 예약 안내 팝업이 떠 있으면 Esc 는 그 팝업만 닫습니다 */
+        if (isSameDayPopupOpen()) { closeSameDayPopup(); return; }
         // 최종 확인 모달이 떠 있으면 Esc 는 그 모달만 닫습니다 (예약 시트·입력값 유지)
         if (isFinalConfirmOpen()) { closeFinalConfirm(); return; }
         if ($('confirmBox').classList.contains('is-on')) { closeConfirm(); return; }
@@ -1938,6 +2093,12 @@
           goToday: goToday,
           updateTodayBtn: updateTodayBtn,
           onSlotSelect: onSlotSelect,
+          todayKST: todayKST,
+          isSameDayBlocked: isSameDayBlocked,
+          showSameDayPopup: showSameDayPopup,
+          closeSameDayPopup: closeSameDayPopup,
+          isSameDayPopupOpen: isSameDayPopupOpen,
+          handleAllowChange: handleAllowChange,
           openBookingSheet: openBookingSheet,
           syncBookingSheet: syncBookingSheet,
           submitBooking: submitBooking,

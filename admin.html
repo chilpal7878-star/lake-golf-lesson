@@ -550,6 +550,17 @@
     .alarm-test{border:1px solid var(--line);background:#fff;color:var(--ink-2);border-radius:999px;padding:6px 11px;
       font-size:11.5px;font-weight:800;line-height:1.25;white-space:nowrap;box-shadow:var(--shadow);}
     .alarm-test:active{background:var(--green-soft);}
+    /* v16: 당일 예약 허용/차단 토글 — 🔔 당일 알람 바로 옆, 차단 중은 붉은 계열 · 허용 중은 초록 계열 */
+    .sameday-toggle{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--danger);background:var(--danger-soft);color:var(--danger);
+      border-radius:999px;padding:6px 12px;font-size:11.5px;font-weight:800;line-height:1.25;letter-spacing:-.01em;white-space:nowrap;
+      box-shadow:var(--shadow);transition:background .15s,border-color .15s,color .15s,opacity .15s;}
+    .sameday-toggle b{font-weight:900;}
+    .sameday-toggle.is-allow{border-color:var(--green);background:var(--green-soft);color:var(--green);}
+    .sameday-toggle:active{filter:brightness(.97);}
+    .sameday-toggle:disabled{opacity:.6;}
+    @media (max-width:370px){
+      .sameday-toggle{font-size:10.5px;padding:5px 9px;}
+    }
     #sameDayAlertBanner{position:fixed;left:0;right:0;top:0;z-index:100;display:none;color:#fff;
       background:linear-gradient(180deg,#C62E25 0%,#B3261E 100%);
       padding:calc(9px + env(safe-area-inset-top)) 12px 9px;box-shadow:0 10px 28px rgba(120,20,14,.42);}
@@ -629,6 +640,7 @@
     </header>
 
     <div class="alarm-bar" id="alarmBar">
+      <button type="button" class="sameday-toggle" id="sameDayToggle" aria-pressed="false" title="지금 회원 화면의 당일 예약을 차단 중입니다. 눌러서 허용하면 회원이 오늘 날짜를 바로 예약할 수 있습니다. (관리자 대리 예약은 차단 중에도 그대로 됩니다)">🚫 당일 예약 <b id="sameDayToggleState">차단 중</b></button>
       <button type="button" class="alarm-toggle is-on" id="alarmToggle" aria-pressed="true" title="켜면 오늘 새 예약이 들어올 때 차임벨·한국어 음성·빨간 배너·PC 알림이 울립니다. 끄면 모두 꺼집니다.">🔔 당일 알람 <b id="alarmToggleState">켜짐</b></button>
       <button type="button" class="alarm-test" id="alarmTest" title="차임벨·한국어 음성·빨간 배너를 지금 한 번 시험합니다">테스트</button>
     </div>
@@ -854,7 +866,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app-core.js?v=20261224a"></script>
+  <script src="app-core.js?v=20261230a"></script>
   <script>
   (function () {
     'use strict';
@@ -865,6 +877,7 @@
 
     var state = {
       pin: '', data: null, pro: null, dayIndex: 0, tab: 'timetable',
+      allowSameDay: false,       /* v16: 당일 예약 허용 여부 — 서버가 true 를 확인해 줄 때까지 차단(false) */
       loading: false, error: '', cancelFilter: 'all', cancelPro: 'all', slot: null, sheetUrl: '',
       statsPro: 'all', statsMonth: '',   // 레슨횟수 탭: 프로 필터 · 선택한 달(YYYY-MM, 비우면 이번 달)
       statsMode: 'passes',        // 레슨횟수 탭 상단 전환: 'passes' = 회원 레슨권 관리 / 'stats' = 예약 현황 통계
@@ -985,6 +998,7 @@
       $('lock').hidden = true;
       $('app').hidden = false;
       renderAlarmToggle();
+      renderSameDayToggle();
       afterLoad(data);
       if (LessonCore.Live) LessonCore.Live.start({ onRev: silentRefresh });
     }
@@ -1036,6 +1050,7 @@
       state.error = '';
       var keepDate = (state.data && state.data.days[state.dayIndex]) ? state.data.days[state.dayIndex].date : '';
       state.data = res;
+      state.allowSameDay = res.allowSameDay === true;
       if (window.LessonCore && LessonCore.Live) LessonCore.Live.setRev(res.rev);
       state.sheetUrl = res.sheetUrl || state.sheetUrl;
       updateSheetLink();
@@ -1061,6 +1076,7 @@
       }
       state.dayIndex = idx;
       renderAll();
+      renderSameDayToggle();
       alarmCheckData(res);
     }
 
@@ -1307,6 +1323,7 @@
       renderTabStats();
       renderCancels();
       renderPros();
+      renderSameDayToggle();
     }
 
     /* 조용한 자동 새로고침: 시간표와 지금 보고 있는 탭만 다시 그립니다.
@@ -1324,6 +1341,7 @@
       else if (state.tab === 'stats') renderTabStats();
       else if (state.tab === 'cancels') renderCancels();
       else if (state.tab === 'pros') renderPros();
+      renderSameDayToggle();
     }
 
     function applyFresh(res) {
@@ -1335,12 +1353,15 @@
       if (state.cancelPro !== 'all' && !hasPro_(res, state.cancelPro)) state.cancelPro = 'all';
       if (state.data && adminDataSig(res) === adminDataSig(state.data)) {
         state.data = res;          // rev·now 등 메타만 갱신 (화면에 보이는 내용은 같음)
+        state.allowSameDay = res.allowSameDay === true;
+        renderSameDayToggle();
         alarmCheckData(res);
         return true;
       }
       var keepPro = state.pro;
       var keepDate = (state.data && state.data.days[state.dayIndex]) ? state.data.days[state.dayIndex].date : '';
       state.data = res;
+      state.allowSameDay = res.allowSameDay === true;
       if (!keepPro || !res.grid[keepPro]) state.pro = res.pros[0].id;
       var idx = -1;
       if (keepDate) for (var k = 0; k < res.days.length; k++) if (res.days[k].date === keepDate) idx = k;
@@ -1367,6 +1388,59 @@
       }, function () {
         syncBusy = false;
         return false;
+      });
+    }
+
+    /* ────────────────────────── v16: 당일 예약 허용/차단 토글 ──────────────────────────
+     *  · 서버 admin_config.allow_same_day (기본 false = 차단)를 admin_set_allow_same_day 로 저장합니다.
+     *  · 값이 바뀌면 서버(sync_state.rev)가 오르고 lesson-sync 로 브로드캐스트 → 회원·다른 관리자 탭이 ~1초 안에 갱신됩니다.
+     *  · 관리자 대리 예약(admin_book_lesson)은 차단 중에도 오늘 날짜를 그대로 저장합니다. */
+    var sameDaySaving = false;
+    var SAME_DAY_TITLE_BLOCKED = '지금 회원 화면의 당일 예약을 차단 중입니다. 눌러서 허용하면 회원이 오늘 날짜를 바로 예약할 수 있습니다. (관리자 대리 예약은 차단 중에도 그대로 됩니다)';
+    var SAME_DAY_TITLE_ALLOWED = '지금 회원 화면에서 오늘 날짜 예약이 허용 중입니다. 눌러서 차단하면 회원이 오늘 날짜를 누를 때 [당일 예약 안내] 팝업이 뜹니다. (관리자 대리 예약은 차단 중에도 그대로 됩니다)';
+
+    function renderSameDayToggle() {
+      var btn = $('sameDayToggle');
+      if (!btn) return;
+      var allow = state.allowSameDay === true;
+      btn.className = 'sameday-toggle' + (allow ? ' is-allow' : '');
+      btn.setAttribute('aria-pressed', allow ? 'true' : 'false');
+      btn.innerHTML = (allow ? '✅' : '🚫') + ' 당일 예약 <b id="sameDayToggleState">' + (allow ? '허용 중' : '차단 중') + '</b>';
+      btn.title = allow ? SAME_DAY_TITLE_ALLOWED : SAME_DAY_TITLE_BLOCKED;
+      btn.disabled = sameDaySaving;
+    }
+
+    function onSameDayToggleClick() {
+      if (!HAS_SERVER || !state.pin || sameDaySaving) return;
+      var prev = state.allowSameDay === true;
+      var next = !prev;
+      sameDaySaving = true;
+      state.allowSameDay = next;           /* 낙관적 UI — 즉시 반영하고 실패하면 되돌립니다 */
+      renderSameDayToggle();
+      LessonCore.Backend.adminSetAllowSameDay(state.pin, next).then(function (res) {
+        sameDaySaving = false;
+        if (res && res.code === 'UNAUTHORIZED') {
+          state.allowSameDay = prev;
+          renderSameDayToggle();
+          lockApp('다시 로그인해 주세요.');
+          return;
+        }
+        if (!res || !res.ok) {
+          state.allowSameDay = prev;       /* 저장 실패 → 되돌림 + 오류 안내 */
+          renderSameDayToggle();
+          toast((res && res.message) || '당일 예약 설정을 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+          return;
+        }
+        state.allowSameDay = res.allow_same_day === true;
+        if (state.data) state.data.allowSameDay = state.allowSameDay;
+        /* 값이 바뀌면 서버 rev 가 올라가고 lesson-sync 로 브로드캐스트되어 회원·다른 관리자 탭이 ~1초 안에 갱신됩니다. */
+        renderSameDayToggle();
+        toast(res.message || (state.allowSameDay ? '당일 예약을 허용했습니다.' : '당일 예약을 차단했습니다.'));
+      }, function (err) {
+        sameDaySaving = false;
+        state.allowSameDay = prev;         /* 통신 실패 → 되돌림 + 오류 안내 */
+        renderSameDayToggle();
+        toast('통신 오류: ' + ((err && err.message) || err) + ' — 당일 예약 설정을 저장하지 못했습니다.');
       });
     }
 
@@ -4605,6 +4679,8 @@
       /* 당일 예약 알람 컨트롤 */
       $('alarmToggle').addEventListener('click', onAlarmToggleClick);
       $('alarmTest').addEventListener('click', testAlarmNow);
+      /* v16: 당일 예약 허용/차단 토글 */
+      if ($('sameDayToggle')) $('sameDayToggle').addEventListener('click', onSameDayToggleClick);
       $('sameDayAlertBanner').addEventListener('click', function (e) {
         var ack = closest(e.target, '[data-alarm-ack]');
         if (ack) { ackAlarm(ack.getAttribute('data-alarm-ack')); return; }
@@ -4879,6 +4955,9 @@
           applyFresh: applyFresh,
           silentRefresh: silentRefresh,
           renderLive: renderLive,
+          renderSameDayToggle: renderSameDayToggle,
+          onSameDayToggleClick: onSameDayToggleClick,
+          sameDayState: function () { return { allowSameDay: state.allowSameDay === true, saving: sameDaySaving }; },
           alarmCheckData: alarmCheckData,
           alarmTestNow: testAlarmNow,
           alarmState: function () {

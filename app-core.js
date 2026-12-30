@@ -682,6 +682,8 @@
       today: today,
       now: nowKey,
       rev: (raw.rev !== undefined && raw.rev !== null) ? raw.rev : 0,
+      /* v16: 당일 예약 허용 여부 — 서버가 true 를 확인해 줄 때까지는 차단(false)으로 봅니다(fail-safe) */
+      allowSameDay: raw.allow_same_day === true,
       week: {
         start: start,
         end: days[days.length - 1].date,
@@ -856,6 +858,10 @@
       });
     },
     adminDeletePro: function (pin, id) { return rpc('admin_delete_pro', { p_pin: pin, p_id: id }); },
+    /* v16: 당일 예약 허용/차단 토글 — admin_config.allow_same_day 저장(rev 증가 + lesson-sync 브로드캐스트) */
+    adminSetAllowSameDay: function (pin, allow) {
+      return rpc('admin_set_allow_same_day', { p_pin: pin, p_allow: allow === true });
+    },
     /* 관리자: 회원 레슨권(레슨횟수·유효기간) 목록 · 등록/수정 · 빠른 +1/-1 · 삭제 */
     adminListPasses: function (pin) { return rpc('admin_list_passes', { p_pin: pin }); },
     adminUpsertPass: function (pin, p) {

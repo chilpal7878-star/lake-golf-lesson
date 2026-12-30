@@ -36,7 +36,7 @@
 - **RPC** (security definer, anon 실행 허용은 아래 21개만)
   - 회원: `member_week`, `book_lesson`, `cancel_lesson`, `get_my_bookings` (`reschedule_lesson`은 비활성화 — 호출하면 `DISABLED`만 반환), `lesson_rev` (변경 번호), `get_gdr_status` (GDR 타석 현황)
   - 매장 PC 확장(PIN 확인): `update_gdr_status(p_pin, p_bays)` — PIN 확인 후 허용 키(`no`, `state`, `remain`, `end_time`)만 정제·저장(다른 키는 폐기), 최대 64타석
-  - 관리자(PIN 확인): `admin_get_data`, `admin_export_all`, `admin_book_lesson`, `admin_cancel_lesson`, `admin_reschedule_lesson`, `admin_add_block`, `admin_remove_block`, `admin_add_closure`, `admin_delete_closure`, `admin_delete_cancellation`, `admin_save_pro`, `admin_delete_pro`
+  - 관리자(PIN 확인): `admin_get_data`, `admin_export_all`, `admin_book_lesson`, `admin_cancel_lesson`, `admin_reschedule_lesson`, `admin_add_block`, `admin_remove_block`, `admin_add_closure`, `admin_delete_closure`, `admin_delete_cancellation`, `admin_save_pro`, `admin_delete_pro`, `admin_set_allow_same_day` (v16 당일 예약 허용/차단 토글)
   - 회원관리 연동(연동 키 확인): `lesson_sync_feed` — 예약(1~2타임)·당일취소 목록을 돌려줍니다. `admin_config.sync_key` 값은 공개 저장소에 적지 않고 DB에만 넣습니다.
 - **시간 변경** (2026-12-21): **회원 셀프 시간 변경은 비활성화**했습니다 — 회원 `내 예약`은 조회·취소만 되고 `시간 변경` 버튼·패널은 없습니다. 모달 위쪽 안내 박스와 각 예약 카드의 `예약 취소` 버튼 왼쪽에 `당일 시간 변경은 매장으로 전화해 주세요.`가 붉은 글씨(`#DC2626`)로 보입니다. 남아 있는 호출도 `reschedule_lesson`이 `{ok:false, code:'DISABLED', message:'시간 변경은 담당 프로에게 직접 문의해 주세요.'}`를 반환합니다.
 - **관리자 수동 시간 변경**: 관리자 시간표에서 예약된 칸을 누르면 나오는 시트의 `시간 변경` 버튼으로 **같은 날짜 · 같은 프로 안의 빈 시간**으로 옮깁니다(다른 날짜·다른 프로 변경 불가). RPC `admin_reschedule_lesson(p_pin, p_pro, p_date, p_time, p_new_time)` — PIN 확인 후 1~2칸 예약 묶음을 통째로 옮기며, 옮길 칸이 그 프로 시간표에 있고 예약불가·다른 예약과 겹치지 않아야 합니다(자기 묶음과 겹치는 한 칸 앞/뒤 이동은 허용). `bookings.time`만 바꾸고 **취소기록은 만들지 않습니다(당일 취소 차감 없음)**.
@@ -72,6 +72,9 @@
 - 시간 변경은 관리자만 수동으로: 같은 날짜·같은 프로 안의 빈 시간으로만 가능(취소가 아니므로 차감 없음, 이미 시작한 수업은 변경 불가). 회원 셀프 변경 없음 — 당일 시간 변경은 매장으로 전화
 - 관리자 `∑ 레슨횟수` = 레슨 + 당일취소(20분 1회), 프로 탭 필터
 - **좌타(v15, 2026-12-24)**: `public.lesson_passes.is_left_handed boolean not null default false` — 관리자 `레슨권 등록·수정` 시트의 빨간 **`좌타`** 버튼을 켜고 저장하면 그 회원(이름 정규화 + 회원번호 4자리)의 레슨권 중 `is_left_handed = true` 가 하나라도 있는 동안 **회원·관리자 시간표 이름 옆**, `내 예약`, 레슨권 목록, 예약 상세, 취소기록에 빨간 **`좌타`** 배지가 표시됩니다. 유일한 좌타 레슨권을 OFF 로 끄면 즉시 배지가 사라집니다. `admin_upsert_pass` 에 `p_is_left_handed boolean default false` 추가(기존 10인자 호출 호환), `member_week`·`get_my_bookings`·`admin_get_data`·`admin_export_all`·`pass_to_json` 응답에 `is_left_handed` 포함.
+- **당일 예약 허용/차단(v16, 2026-12-30)**: `public.admin_config(key='allow_same_day', value 'true'|'false')` — **기본 `'false'` = 차단**. 관리자 화면 `🔔 당일 알람` 바로 옆 **`🚫 당일 예약 차단 중` / `✅ 당일 예약 허용 중`** 토글(붉은 계열 = 차단, 초록 계열 = 허용)을 누르면 `admin_set_allow_same_day(p_pin, p_allow)`(PIN 확인)가 바로 저장하고, 값이 바뀌면 트리거가 `sync_state.rev` 를 올려 `lesson-sync` 로 브로드캐스트합니다(회원·다른 관리자 탭 ~1초 안에 갱신). 저장 실패 시 낙관적 표시를 되돌리고 오류 토스트.
+  - 회원 화면(`index.html`)은 서버가 `allow_same_day=true` 를 확인해 줄 때까지 **차단(false)** 으로 봅니다(fail-safe). KST(`Asia/Seoul`) 기준 오늘 날짜가 차단 중이면 기본 선택 날짜를 내일(가장 빠른 미래 날)으로 두고, 오늘 날짜 탭·`오늘` 버튼·오늘 칸 누르기·오늘 날짜 예약 제출(클라이언트 가드 + `book_lesson` 서버 가드 `SAME_DAY_BLOCKED`)은 **`당일 예약 안내`** 팝업(**`당일 예약은 매장으로 문의해 주세요.`**, `확인` 버튼 하나·전화번호/tel 링크 없음)으로 안내합니다. 초기 로드에서는 팝업이 자동으로 뜨지 않습니다. 허용 중이면 오늘 날짜도 전처럼 바로 예약됩니다.
+  - **관리자 대리 예약(`admin_book_lesson`)은 차단 중에도 오늘 날짜를 그대로 저장**합니다. `member_week`·`admin_get_data` 응답에 `allow_same_day` 포함. 기존 예약·당일 취소(이미 잡힌 오늘 수업 취소) 규칙은 그대로입니다.
 
 ## 코드 고치기
 

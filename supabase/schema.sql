@@ -77,6 +77,11 @@
 --    member_week·get_my_bookings·admin_get_data·admin_export_all 의 예약·취소 항목과
 --    pass_to_json(레슨권)에 boolean is_left_handed 를 함께 돌려줍니다(추가 개인정보 없음, 기존 마스킹 유지).
 --    예약·취소·레슨권 차감·횟수 규칙은 그대로입니다.
+--  · v16(2026-12-30): 당일 예약 허용/차단 — public.admin_config(key='allow_same_day', value 'true'|'false', 기본 'false' = 차단).
+--    관리자 토글 admin_set_allow_same_day(p_pin, p_allow) 로 저장하고, 값이 바뀌면 trg_sync_admin_config 가
+--    sync_state.rev 를 올려 lesson-sync 로 브로드캐스트합니다(member_week·admin_get_data 응답에 allow_same_day 포함).
+--    allow_same_day() 가 false(또는 값 없음)면 회원 book_lesson 은 오늘 날짜(KST)를 SAME_DAY_BLOCKED 로 거절하고,
+--    관리자 대리 예약 admin_book_lesson 은 차단 중에도 오늘 날짜를 그대로 저장합니다. 기존 예약·취소·레슨권 규칙은 그대로.
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -310,6 +315,49 @@ $$;
 -- ── 기본 데이터 ─────────────────────────────────────────────────────────────
 insert into public.admin_config(key, value) values ('admin_pin', '1004')
 on conflict (key) do nothing;
+
+-- ── v16: 당일 예약 허용/차단 설정 (admin_config.allow_same_day, 기본 'false' = 차단) ──
+insert into public.admin_config(key, value) values ('allow_same_day', 'false')
+on conflict (key) do nothing;
+
+-- 현재 설정값: 'true' 일 때만 허용, 값이 없거나 그 밖이면 차단(false) — 회원 화면과 같은 fail-safe
+create or replace function public.allow_same_day()
+returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce((select lower(btrim(value)) in ('true', '1', 'on', 'yes')
+                     from public.admin_config where key = 'allow_same_day'), false);
+$$;
+
+-- allow_same_day 값이 바뀌면 rev 를 올려 lesson-sync 로 브로드캐스트 (회원·다른 관리자 탭 자동 갱신)
+drop trigger if exists trg_sync_admin_config on public.admin_config;
+drop trigger if exists trg_sync_admin_config_del on public.admin_config;
+create trigger trg_sync_admin_config after insert or update on public.admin_config
+  for each row when (new.key = 'allow_same_day')
+  execute function public.bump_sync_rev();
+create trigger trg_sync_admin_config_del after delete on public.admin_config
+  for each row when (old.key = 'allow_same_day')
+  execute function public.bump_sync_rev();
+
+-- 관리자: 당일 예약 허용/차단 토글 (PIN 확인) — 값이 바뀔 때만 update(같은 값이면 rev 변화 없음)
+create or replace function public.admin_set_allow_same_day(p_pin text, p_allow boolean)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_allow boolean := coalesce(p_allow, false);
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
+  end if;
+  insert into public.admin_config(key, value)
+    values ('allow_same_day', case when v_allow then 'true' else 'false' end)
+  on conflict (key) do update set value = excluded.value
+   where public.admin_config.value is distinct from excluded.value;
+  return jsonb_build_object('ok', true,
+    'allow_same_day', public.allow_same_day(),
+    'message', case when v_allow
+      then '당일 예약을 허용했습니다. 회원 화면에서 오늘 날짜를 바로 예약할 수 있습니다.'
+      else '당일 예약을 차단했습니다. 회원 화면에서 오늘 날짜는 [당일 예약 안내] 로 안내합니다.' end);
+end $$;
 
 -- 프로 기본값: 기존 Code.gs PRO_SCHEDULES(최서인·이원)와 같은 시간 블록
 insert into public.pros(id, name, badge, active, sort_order, weekday_blocks, saturday_blocks, off_days) values
@@ -790,6 +838,7 @@ begin
     'today', public.kr_today_key(),
     'now', public.kr_now_key(),
     'rev', coalesce((select rev from public.sync_state where id = 1), 0),
+    'allow_same_day', public.allow_same_day(),
     'weekStart', to_char(v_ws, 'YYYY-MM-DD'),
     'bookings', v_bookings,
     'blocks', v_blocks,
@@ -829,6 +878,12 @@ begin
   end if;
   if v_date is null then return public.fail_json('INVALID_DATE', '날짜를 선택해 주세요.'); end if;
   if v_time = '' then return public.fail_json('INVALID_TIME', '시간을 선택해 주세요.'); end if;
+
+  -- v16: 당일 예약 차단(allow_same_day=false, 기본값) — 회원은 오늘(KST) 날짜를 예약할 수 없습니다.
+  --      관리자 대리 예약(admin_book_lesson)은 이 검사를 하지 않으므로 차단 중에도 오늘 날짜를 저장합니다.
+  if v_date = public.kr_today() and not public.allow_same_day() then
+    return public.fail_json('SAME_DAY_BLOCKED', '당일 예약은 매장으로 문의해 주세요.');
+  end if;
 
   -- 휴장일이면 거절 (모든 프로 공통 · 한번만·매달 반복 모두)
   v_cl := public.closure_for(v_date);
@@ -1427,6 +1482,7 @@ begin
     'today', public.kr_today_key(),
     'now', public.kr_now_key(),
     'rev', coalesce((select rev from public.sync_state where id = 1), 0),
+    'allow_same_day', public.allow_same_day(),
     'weekStart', to_char(v_ws, 'YYYY-MM-DD'),
     'bookings', v_bookings,
     'blocks', v_blocks,
@@ -2942,6 +2998,8 @@ begin
 end $$;
 
 -- ── 권한: 아래 RPC 만 anon 에게 실행 허용 ────────────────────────────────────
+revoke all on function public.allow_same_day() from public;
+revoke all on function public.admin_set_allow_same_day(text, boolean) from public;
 revoke all on function public.member_week(text) from public;
 revoke all on function public.book_lesson(jsonb) from public;
 revoke all on function public.cancel_lesson(jsonb) from public;
@@ -2970,6 +3028,7 @@ revoke all on function public.admin_upsert_pass(text, bigint, text, text, date, 
 revoke all on function public.admin_adjust_pass(text, bigint, integer) from public;
 revoke all on function public.admin_delete_pass(text, bigint) from public;
 
+grant execute on function public.admin_set_allow_same_day(text, boolean) to anon, authenticated;
 grant execute on function public.member_week(text) to anon, authenticated;
 grant execute on function public.book_lesson(jsonb) to anon, authenticated;
 grant execute on function public.cancel_lesson(jsonb) to anon, authenticated;
