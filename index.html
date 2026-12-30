@@ -451,7 +451,7 @@
       .fc-actions .btn-primary{font-size:14.5px;}
     }
 
-    /* ── v16: 당일 예약 안내 팝업 (당일 예약 차단 중 오늘 날짜를 누르거나 오늘로 예약을 시도할 때) ── */
+    /* ── v16: 당일 예약 안내 팝업 (v17: 당일 예약 차단 중 오늘 칸의 '예약' 버튼을 누르거나 오늘로 제출을 시도할 때) ── */
     .sameday-pop{position:fixed;inset:0;z-index:95;display:flex;align-items:center;justify-content:center;
       padding:22px;background:rgba(15,25,19,.5);}
     .sameday-pop:not([hidden]){animation:fcFade .16s ease;}
@@ -1002,16 +1002,7 @@
         var ti = todayIndex(res);
         if (ti >= 0) idx = ti;
       }
-      /* v16: 당일 예약 차단 중 — 초기·기본 선택이 오늘이면 오늘은 건너뛰고 내일(가장 빠른 미래 날)로 엽니다.
-         (초기 로드에서는 팝업을 자동으로 띄우지 않습니다) */
-      if (state.allowSameDay !== true && res.days[idx] && res.days[idx].isToday) {
-        var alt = -1;
-        for (var fa = 0; fa < res.days.length; fa++) {
-          if (!res.days[fa].isPastDay && String(res.days[fa].date) > res.today) { alt = fa; break; }
-        }
-        if (alt >= 0) idx = alt;
-        else if (res.week && res.week.next) { loadWeek(res.week.next); return; }
-      }
+      /* v17: 당일 예약 차단 중에도 초기 로드에서 오늘 시간표를 팝업 없이 그대로 보여 줍니다. */
       state.dayIndex = idx;
       state.selected = null;
       renderAll();
@@ -1141,10 +1132,9 @@
       else btn.removeAttribute('aria-current');
     }
 
-    /* '오늘' 버튼: 이번 주로 돌아와 오늘 날짜 탭을 엽니다 */
+    /* '오늘' 버튼: 이번 주로 돌아와 오늘 날짜 탭을 엽니다 (v17: 차단 중에도 오늘 시간표를 자유롭게 봅니다) */
     function goToday() {
       if (!HAS_SERVER) return;
-      if (isSameDayBlocked(todayKST())) { showSameDayPopup(); return; }   /* v16: 차단 중이면 오늘을 열지 않고 안내 */
       if (state.data && state.data.week.index === 0) {
         var ti = todayIndex(state.data);
         if (ti >= 0) {
@@ -1157,18 +1147,10 @@
       loadWeek('', true);
     }
 
+    /* v17: 기본 선택은 다시 오늘 (차단 중에도 오늘 시간표를 팝업 없이 보여 주고, 예약 버튼을 누를 때만 안내) */
     function pickInitialDay(data) {
-      var todayK = todayKST();
-      if (data && data.allowSameDay === true) {
-        for (var i = 0; i < data.days.length; i++) if (data.days[i].date === data.today) return i;
-      }
-      /* v16: 차단 중(또는 서버 확인 전)에는 오늘을 건너뛰고 가장 빠른 미래 날(내일)을 기본 선택으로 */
-      for (var j = 0; j < data.days.length; j++) {
-        if (data.days[j].isPastDay) continue;
-        if (String(data.days[j].date) <= todayK) continue;
-        return j;
-      }
-      for (var m = 0; m < data.days.length; m++) if (!data.days[m].isPastDay) return m;
+      for (var i = 0; i < data.days.length; i++) if (data.days[i].date === data.today) return i;
+      for (var j = 0; j < data.days.length; j++) if (!data.days[j].isPastDay) return j;
       return 0;
     }
 
@@ -1191,7 +1173,7 @@
       var day = currentDay();
       if (!day) return;
       var meta = currentMeta();
-      /* v16: 당일 예약 차단 중 오늘 날짜 칸을 누르면 예약 시트 대신 [당일 예약 안내] 팝업 */
+      /* v17: 당일 예약 차단 중 오늘 날짜 칸의 [예약] 버튼을 누르면 예약 시트 대신 [당일 예약 안내] 팝업 */
       if (meta && isSameDayBlocked(meta.date)) { state.selected = null; renderGrid(); showSameDayPopup(); return; }
       // 메인 시간표에서는 칸만 고르고, 1타임/2타임은 예약 확인 모달에서 명시적으로 선택합니다.
       state.selected = { t: time, duration: null };
@@ -2008,9 +1990,7 @@
         var btn = closest(e.target, '[data-day]');
         if (!btn) return;
         var dayIdx = Number(btn.getAttribute('data-day'));
-        var meta = (state.data && state.data.days) ? state.data.days[dayIdx] : null;
-        /* v16: 당일 예약 차단 중 오늘 날짜 탭을 누르면 [당일 예약 안내] 팝업 */
-        if (meta && isSameDayBlocked(meta.date)) { showSameDayPopup(); return; }
+        /* v17: 오늘 날짜 탭은 차단 중에도 팝업 없이 자유롭게 열어 시간표를 봅니다 */
         state.dayIndex = dayIdx;
         state.selected = null;
         renderAll();
