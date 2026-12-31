@@ -82,6 +82,14 @@
 --    sync_state.rev 를 올려 lesson-sync 로 브로드캐스트합니다(member_week·admin_get_data 응답에 allow_same_day 포함).
 --    allow_same_day() 가 false(또는 값 없음)면 회원 book_lesson 은 오늘 날짜(KST)를 SAME_DAY_BLOCKED 로 거절하고,
 --    관리자 대리 예약 admin_book_lesson 은 차단 중에도 오늘 날짜를 그대로 저장합니다. 기존 예약·취소·레슨권 규칙은 그대로.
+--  · v17(2026-12-31): 예약 오픈 주기 설정 — public.admin_config(key='max_weeks_ahead', value '1'·'2'·'3'·'4'·'5'·'6'·'7'·'8'·'12', 기본 '8').
+--    관리자 드롭다운 admin_set_max_weeks_ahead(p_pin, p_weeks) 로 저장하고, 값이 바뀌면 trg_sync_admin_config 가
+--    sync_state.rev 를 올려 lesson-sync 로 브로드캐스트합니다(member_week·admin_get_data 응답에 max_weeks_ahead 포함).
+--    max_weeks_ahead() 는 위 9개 값 중 하나일 때만 그 값을, 값이 없거나 그 밖이면 기본 8을 돌려줍니다.
+--    회원 주 이동·조회(resolve_week_start)는 이 값까지만 열리고, book_lesson 은 오픈 기간(이번 주 + max_weeks_ahead주) 밖
+--    날짜를 WEEK_LIMIT 로 거절합니다. 이미 들어온 먼 날짜 예약은 삭제·변경하지 않고 그대로 보존하며,
+--    관리자 화면(admin_get_data)은 오픈 기간을 줄여도 그 예약을 볼 수 있도록 주 이동 상한을 항상 12주로 둡니다.
+--    관리자 대리 예약(admin_book_lesson)은 오픈 기간 제한을 받지 않습니다. 기존 예약·취소·레슨권·당일 예약 규칙은 그대로.
 -- ============================================================================
 
 -- ── 테이블 ──────────────────────────────────────────────────────────────────
@@ -328,14 +336,14 @@ language sql stable security definer set search_path = public, pg_temp as $$
                      from public.admin_config where key = 'allow_same_day'), false);
 $$;
 
--- allow_same_day 값이 바뀌면 rev 를 올려 lesson-sync 로 브로드캐스트 (회원·다른 관리자 탭 자동 갱신)
+-- allow_same_day · max_weeks_ahead 값이 바뀌면 rev 를 올려 lesson-sync 로 브로드캐스트 (회원·다른 관리자 탭 자동 갱신)
 drop trigger if exists trg_sync_admin_config on public.admin_config;
 drop trigger if exists trg_sync_admin_config_del on public.admin_config;
 create trigger trg_sync_admin_config after insert or update on public.admin_config
-  for each row when (new.key = 'allow_same_day')
+  for each row when (new.key in ('allow_same_day', 'max_weeks_ahead'))
   execute function public.bump_sync_rev();
 create trigger trg_sync_admin_config_del after delete on public.admin_config
-  for each row when (old.key = 'allow_same_day')
+  for each row when (old.key in ('allow_same_day', 'max_weeks_ahead'))
   execute function public.bump_sync_rev();
 
 -- 관리자: 당일 예약 허용/차단 토글 (PIN 확인) — 값이 바뀔 때만 update(같은 값이면 rev 변화 없음)
@@ -357,6 +365,43 @@ begin
     'message', case when v_allow
       then '당일 예약을 허용했습니다. 회원 화면에서 오늘 날짜를 바로 예약할 수 있습니다.'
       else '당일 예약을 차단했습니다. 회원 화면에서 오늘 날짜는 [당일 예약 안내] 로 안내합니다.' end);
+end $$;
+
+-- ── v17: 예약 오픈 주기 설정 (admin_config.max_weeks_ahead, 기본 '8' = 이번 주 + 8주 앞까지) ──
+insert into public.admin_config(key, value) values ('max_weeks_ahead', '8')
+on conflict (key) do nothing;
+
+-- 현재 설정값: 1·2·3·4·5·6·7·8·12 중 하나일 때만 그 값, 값이 없거나 그 밖이면 기본 8
+create or replace function public.max_weeks_ahead()
+returns int
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce((select case when btrim(c.value) in ('1', '2', '3', '4', '5', '6', '7', '8', '12')
+                                 then btrim(c.value)::int end
+                     from public.admin_config c where c.key = 'max_weeks_ahead'), 8);
+$$;
+
+-- 관리자: 예약 오픈 주기 변경 (PIN 확인) — 값이 바뀔 때만 update(같은 값이면 rev 변화 없음)
+create or replace function public.admin_set_max_weeks_ahead(p_pin text, p_weeks int)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_weeks int := p_weeks;
+  v_saved int;
+begin
+  if not public.admin_check_pin(p_pin) then
+    return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
+  end if;
+  if v_weeks is null or v_weeks not in (1, 2, 3, 4, 5, 6, 7, 8, 12) then
+    return public.fail_json('INVALID_WEEKS', '예약 오픈 기간은 1·2·3·4·5·6·7·8·12주 중에서 선택해 주세요.');
+  end if;
+  insert into public.admin_config(key, value)
+    values ('max_weeks_ahead', v_weeks::text)
+  on conflict (key) do update set value = excluded.value
+   where public.admin_config.value is distinct from excluded.value;
+  v_saved := public.max_weeks_ahead();
+  return jsonb_build_object('ok', true,
+    'max_weeks_ahead', v_saved,
+    'message', '예약 오픈 기간을 ' || v_saved || '주로 변경했습니다. (이미 들어온 먼 날짜 예약은 그대로 유지됩니다.)');
 end $$;
 
 -- 프로 기본값: 기존 Code.gs PRO_SCHEDULES(최서인·이원)와 같은 시간 블록
@@ -669,19 +714,27 @@ language sql immutable as $$
   select p_date - ((extract(dow from p_date)::int + 6) % 7)
 $$;
 
-create or replace function public.resolve_week_start(p_input text, p_today date) returns date
+-- 주 시작일을 이번 주 기준 p_max_idx주 앞 범위 안으로 맞춥니다(0 = 이번 주). v17: 상한을 인자로 받습니다.
+create or replace function public.resolve_week_start_limit(p_input text, p_today date, p_max_idx int) returns date
 language plpgsql stable as $$
 declare
   base date := public.week_start_for(p_today);
-  d date; ws date; idx int;
+  d date; ws date; idx int; v_max int := greatest(coalesce(p_max_idx, 0), 0);
 begin
   d := public.norm_date(p_input);
   if d is null then return base; end if;
   ws := public.week_start_for(d);
   idx := (ws - base) / 7;
   if idx < 0 then idx := 0; end if;
-  if idx > 8 then idx := 8; end if;
+  if idx > v_max then idx := v_max; end if;
   return base + idx * 7;
+end $$;
+
+-- 회원 쪽 주 범위: 이번 주 + 예약 오픈 기간(max_weeks_ahead)주. (관리자 화면은 admin_get_data 가 12주 상한을 직접 넘깁니다)
+create or replace function public.resolve_week_start(p_input text, p_today date) returns date
+language plpgsql stable as $$
+begin
+  return public.resolve_week_start_limit(p_input, p_today, public.max_weeks_ahead());
 end $$;
 
 -- ── 예약불가 / 임시 오픈 ────────────────────────────────────────────────────
@@ -839,6 +892,7 @@ begin
     'now', public.kr_now_key(),
     'rev', coalesce((select rev from public.sync_state where id = 1), 0),
     'allow_same_day', public.allow_same_day(),
+    'max_weeks_ahead', public.max_weeks_ahead(),
     'weekStart', to_char(v_ws, 'YYYY-MM-DD'),
     'bookings', v_bookings,
     'blocks', v_blocks,
@@ -883,6 +937,12 @@ begin
   --      관리자 대리 예약(admin_book_lesson)은 이 검사를 하지 않으므로 차단 중에도 오늘 날짜를 저장합니다.
   if v_date = public.kr_today() and not public.allow_same_day() then
     return public.fail_json('SAME_DAY_BLOCKED', '당일 예약은 매장으로 문의해 주세요.');
+  end if;
+
+  -- v17: 예약 오픈 기간(이번 주 + max_weeks_ahead주) 밖 날짜는 회원 예약을 받지 않습니다. (관리자 대리 예약은 제한 없음)
+  if v_date > public.week_start_for(public.kr_today()) + public.max_weeks_ahead() * 7 + 6 then
+    return public.fail_json('WEEK_LIMIT',
+      '아직 예약할 수 없는 날짜입니다. 지금은 ' || public.max_weeks_ahead() || '주 앞까지만 예약을 받고 있습니다.');
   end if;
 
   -- 휴장일이면 거절 (모든 프로 공통 · 한번만·매달 반복 모두)
@@ -1403,7 +1463,8 @@ begin
     return public.fail_json('UNAUTHORIZED', '관리자 비밀번호가 올바르지 않습니다.');
   end if;
 
-  v_ws := public.resolve_week_start(p_week_start, v_today);
+  -- v17: 관리자 화면은 오픈 기간을 줄여도 이미 들어온 먼 날짜 예약을 볼 수 있도록 항상 최대 12주까지 이동합니다.
+  v_ws := public.resolve_week_start_limit(p_week_start, v_today, 12);
   v_we := v_ws + 6;
 
   select coalesce(jsonb_agg(jsonb_build_object(
@@ -1483,6 +1544,7 @@ begin
     'now', public.kr_now_key(),
     'rev', coalesce((select rev from public.sync_state where id = 1), 0),
     'allow_same_day', public.allow_same_day(),
+    'max_weeks_ahead', public.max_weeks_ahead(),
     'weekStart', to_char(v_ws, 'YYYY-MM-DD'),
     'bookings', v_bookings,
     'blocks', v_blocks,
@@ -2999,6 +3061,8 @@ end $$;
 
 -- ── 권한: 아래 RPC 만 anon 에게 실행 허용 ────────────────────────────────────
 revoke all on function public.allow_same_day() from public;
+revoke all on function public.max_weeks_ahead() from public;
+revoke all on function public.admin_set_max_weeks_ahead(text, integer) from public;
 revoke all on function public.admin_set_allow_same_day(text, boolean) from public;
 revoke all on function public.member_week(text) from public;
 revoke all on function public.book_lesson(jsonb) from public;
@@ -3029,6 +3093,7 @@ revoke all on function public.admin_adjust_pass(text, bigint, integer) from publ
 revoke all on function public.admin_delete_pass(text, bigint) from public;
 
 grant execute on function public.admin_set_allow_same_day(text, boolean) to anon, authenticated;
+grant execute on function public.admin_set_max_weeks_ahead(text, integer) to anon, authenticated;
 grant execute on function public.member_week(text) to anon, authenticated;
 grant execute on function public.book_lesson(jsonb) to anon, authenticated;
 grant execute on function public.cancel_lesson(jsonb) to anon, authenticated;

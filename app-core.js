@@ -18,8 +18,21 @@
     TIMEZONE: 'Asia/Seoul',
     NAME_DISPLAY: 'mask',
     BOOKING_LEAD_MINUTES: 0,
-    MAX_WEEKS_AHEAD: 8
+    MAX_WEEKS_AHEAD: 8        /* v17: 예약 오픈 주기 — DB admin_config.max_weeks_ahead 로 덮어씁니다(없거나 그 밖이면 기본 8) */
   };
+  /* v17: 예약 오픈 주기 드롭다운 값(정확히 9개) — 기본 8주.
+     회원은 이번 주 + MAX_WEEKS_AHEAD 주까지만 이동·예약하고,
+     관리자는 오픈 기간을 줄여도 이미 들어온 먼 날짜 예약을 확인할 수 있도록 항상 최대 12주까지 이동합니다. */
+  var OPEN_WEEK_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 12];
+  var DEFAULT_MAX_WEEKS = 8;
+  var ADMIN_NAV_MAX_WEEKS = 12;
+  function normalizeMaxWeeks_(v) {
+    if (v === null || v === undefined || v === '') return DEFAULT_MAX_WEEKS;
+    var n = Number(v);
+    if (isNaN(n) || Math.floor(n) !== n) return DEFAULT_MAX_WEEKS;
+    for (var i = 0; i < OPEN_WEEK_OPTIONS.length; i++) if (OPEN_WEEK_OPTIONS[i] === n) return n;
+    return DEFAULT_MAX_WEEKS;
+  }
   var MAX_DAILY_BOOKINGS = 1;
   var MAX_BOOKING_SLOTS = 2;
   var SLOT_MINUTES = 20;
@@ -230,14 +243,15 @@
     return addDays_(date, -back);
   }
 
-  function resolveWeekStart_(input, today) {
+  function resolveWeekStart_(input, today, maxIdx) {
     var base = weekStartFor_(today);
     var s = normDate_(input);
     if (!s) return base;
     var start = weekStartFor_(s);
     var idx = Math.round(daysBetween_(base, start) / 7);
     if (idx < 0) idx = 0;
-    if (idx > SETTINGS.MAX_WEEKS_AHEAD) idx = SETTINGS.MAX_WEEKS_AHEAD;
+    var lim = (maxIdx === undefined || maxIdx === null) ? SETTINGS.MAX_WEEKS_AHEAD : maxIdx;
+    if (idx > lim) idx = lim;
     return addDays_(base, idx * 7);
   }
 
@@ -644,6 +658,11 @@
     applyPros_(raw.pros);
     var today = raw.today;
     var nowKey = raw.now;
+    /* v17: 예약 오픈 주기 — 서버(member_week·admin_get_data)가 준 max_weeks_ahead 를 그대로 씁니다.
+       없거나 1·2·3·4·5·6·7·8·12 밖이면 기본 8주. */
+    var isAdmin = raw.admin === true;
+    SETTINGS.MAX_WEEKS_AHEAD = normalizeMaxWeeks_(raw.max_weeks_ahead);
+    var navMaxWeeks = isAdmin ? Math.max(ADMIN_NAV_MAX_WEEKS, SETTINGS.MAX_WEEKS_AHEAD) : SETTINGS.MAX_WEEKS_AHEAD;
     var rows = [];
     var src = raw.bookings || [];
     for (var i = 0; i < src.length; i++) {
@@ -657,7 +676,7 @@
     var occ = occMap_(rows);
     var blocks = normalizeBlocks(raw.blocks);
     var closures = normalizeClosures(raw.closures);
-    var start = resolveWeekStart_(raw.weekStart || weekStartDate, today);
+    var start = resolveWeekStart_(raw.weekStart || weekStartDate, today, navMaxWeeks);
     var days = weekDays_(start);
 
     var dayMeta = days.map(function (d) {
@@ -690,7 +709,7 @@
         index: index,
         label: weekLabel_(start),
         prev: index > 0 ? addDays_(start, -7) : '',
-        next: index < SETTINGS.MAX_WEEKS_AHEAD ? addDays_(start, 7) : ''
+        next: index < navMaxWeeks ? addDays_(start, 7) : ''
       },
       days: dayMeta,
       pros: prosOrder_.map(function (pid2) {
@@ -711,6 +730,7 @@
       settings: {
         nameDisplay: SETTINGS.NAME_DISPLAY,
         maxWeeks: SETTINGS.MAX_WEEKS_AHEAD,
+        navMaxWeeks: navMaxWeeks,
         policy: POLICY_NOTICE,
         leadMinutes: SETTINGS.BOOKING_LEAD_MINUTES,
         dailyNotice: dailyRuleText_(),
@@ -861,6 +881,10 @@
     /* v16: 당일 예약 허용/차단 토글 — admin_config.allow_same_day 저장(rev 증가 + lesson-sync 브로드캐스트) */
     adminSetAllowSameDay: function (pin, allow) {
       return rpc('admin_set_allow_same_day', { p_pin: pin, p_allow: allow === true });
+    },
+    /* v17: 예약 오픈 주기 — admin_config.max_weeks_ahead 저장(1·2·3·4·5·6·7·8·12주, rev 증가 + lesson-sync 브로드캐스트) */
+    adminSetMaxWeeksAhead: function (pin, weeks) {
+      return rpc('admin_set_max_weeks_ahead', { p_pin: pin, p_weeks: Number(weeks) });
     },
     /* 관리자: 회원 레슨권(레슨횟수·유효기간) 목록 · 등록/수정 · 빠른 +1/-1 · 삭제 */
     adminListPasses: function (pin) { return rpc('admin_list_passes', { p_pin: pin }); },
@@ -1150,6 +1174,9 @@
 
   global.LessonCore = {
     SETTINGS: SETTINGS,
+    OPEN_WEEK_OPTIONS: OPEN_WEEK_OPTIONS,
+    DEFAULT_MAX_WEEKS: DEFAULT_MAX_WEEKS,
+    normalizeMaxWeeks: normalizeMaxWeeks_,
     Backend: Backend,
     rpc: rpc,
     buildSchedule: buildSchedule,
