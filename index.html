@@ -879,12 +879,12 @@
       for (var i = 0; i < data.days.length; i++) {
         var d = data.days[i];
         var day = data.grid[proId][i];
-        var booked = 0;   // 예약 '건수' (40분 예약은 1건)
+        var booked = 0;   // 예약 '타임' 수 (연속 2타임 예약도 칸마다 1타임으로 세어 프로 카드 예약 수와 맞춥니다)
         var openCnt = 0;  // 예약 가능한 칸 (예약불가·마감 제외)
         for (var j = 0; j < day.slots.length; j++) {
           var sl = day.slots[j];
           if (sl.s === 'open') openCnt++;
-          if (sl.s === 'booked' && sl.p !== 'bottom' && sl.p !== 'mid') booked++;
+          if (sl.s === 'booked') booked++;
         }
         var cls = 'day-tab';
         if (i === activeIndex) cls += ' is-on';
@@ -897,9 +897,9 @@
         var badge = d.isPastDay ? '지난 날'
           : (day.closure ? '휴장일'
             : (day.regularClosed
-              ? (booked ? booked + '건' : (openCnt ? openCnt + '칸 열림' : '휴무'))
+              ? (booked ? booked + '타임' : (openCnt ? openCnt + '칸 열림' : '휴무'))
               : (d.holiday ? d.holiday
-                : (booked ? booked + '건' : (day.slots.length && !openCnt ? '마감' : '여유')))));
+                : (booked ? booked + '타임' : (day.slots.length && !openCnt ? '마감' : '여유')))));
         html += '<button type="button" class="' + cls + '" data-day="' + i + '">'
           + '<span class="day-dow">' + esc(d.dow) + '</span>'
           + '<span class="day-date">' + esc(d.dateLabel) + '</span>'
