@@ -62,8 +62,8 @@
       font-size:17px;box-shadow:0 4px 12px rgba(30,107,70,.24);flex:none;}
     .brand h1{margin:0;font-size:16px;font-weight:800;letter-spacing:-.02em;}
     .brand p{margin:0;font-size:11px;color:var(--muted);font-weight:600;}
-    .top-actions{display:flex;gap:6px;flex:none;margin-left:auto;}
-    .mini-btn{border:1px solid var(--line);background:#fff;color:var(--ink-2);border-radius:999px;padding:7px 11px;
+    .top-actions{display:flex;gap:4px;flex:none;margin-left:auto;}
+    .mini-btn{border:1px solid var(--line);background:#fff;color:var(--ink-2);border-radius:999px;padding:6px 9px;
       font-size:12px;font-weight:800;text-decoration:none;box-shadow:var(--shadow);white-space:nowrap;}
     .mini-btn.dark{background:var(--dark);border-color:var(--dark);color:#fff;}
     .mini-btn.export{color:var(--green);border-color:var(--green-line);background:var(--green-soft);}
@@ -78,8 +78,8 @@
       .brand-mark{width:32px;height:32px;border-radius:10px;font-size:15px;}
       .brand h1{font-size:14px;}
       .brand p{font-size:10px;}
-      .top-actions{gap:3px;}
-      .mini-btn{padding:5px 6px;font-size:10.5px;letter-spacing:-.03em;}
+      .top-actions{gap:2px;}
+      .mini-btn{padding:5px 5px;font-size:10.5px;letter-spacing:-.03em;}
     }
     @media (max-width:370px){
       .mini-btn{padding:5px 5px;letter-spacing:-.04em;}
@@ -537,9 +537,9 @@
     .toast.is-on{opacity:1;transform:translate(-50%,0);}
 
     /* ── 당일 예약 알람 (상단 토글·테스트 + 고정 빨간 배너) ── */
-    .alarm-bar{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:0 0 8px;flex-wrap:wrap;}
+    .alarm-bar{display:flex;align-items:center;justify-content:flex-end;gap:7px 4px;margin:0 0 9px;flex-wrap:wrap;}
     .alarm-toggle{position:relative;display:inline-flex;align-items:center;gap:5px;border:1px solid var(--danger);background:var(--danger-soft);color:var(--danger);
-      border-radius:999px;padding:6px 12px;font-size:11.5px;font-weight:800;line-height:1.25;letter-spacing:-.01em;white-space:nowrap;box-shadow:var(--shadow);}
+      border-radius:999px;padding:6px 10px;font-size:11.5px;font-weight:800;line-height:1.25;letter-spacing:-.01em;white-space:nowrap;box-shadow:var(--shadow);}
     .alarm-toggle b{font-weight:900;}
     .alarm-toggle:not(.is-on){border-color:var(--line);background:#fff;color:var(--muted);}
     /* 실시간 연결 상태 1점(레이아웃 공간 0, 버튼 오른쪽 위 모서리) — hover 시 툴팁은 버튼 title */
@@ -547,24 +547,24 @@
       background:#9CA3AF;border:1.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.05);}
     .alarm-live-dot.is-live{background:#16A34A;}
     .alarm-live-dot.is-down{background:#DC2626;}
-    .alarm-test{border:1px solid var(--line);background:#fff;color:var(--ink-2);border-radius:999px;padding:6px 11px;
+    .alarm-test{border:1px solid var(--line);background:#fff;color:var(--ink-2);border-radius:999px;padding:6px 9px;
       font-size:11.5px;font-weight:800;line-height:1.25;white-space:nowrap;box-shadow:var(--shadow);}
     .alarm-test:active{background:var(--green-soft);}
     /* v16: 당일 예약 허용/차단 토글 — 🔔 당일 알람 바로 옆, 차단 중은 붉은 계열 · 허용 중은 초록 계열 */
     .sameday-toggle{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--danger);background:var(--danger-soft);color:var(--danger);
-      border-radius:999px;padding:6px 12px;font-size:11.5px;font-weight:800;line-height:1.25;letter-spacing:-.01em;white-space:nowrap;
+      border-radius:999px;padding:6px 10px;font-size:11.5px;font-weight:800;line-height:1.25;letter-spacing:-.01em;white-space:nowrap;
       box-shadow:var(--shadow);transition:background .15s,border-color .15s,color .15s,opacity .15s;}
     .sameday-toggle b{font-weight:900;}
     .sameday-toggle.is-allow{border-color:var(--green);background:var(--green-soft);color:var(--green);}
     .sameday-toggle:active{filter:brightness(.97);}
     .sameday-toggle:disabled{opacity:.6;}
     @media (max-width:370px){
-      .sameday-toggle{font-size:10.5px;padding:5px 9px;}
+      .sameday-toggle{font-size:10.5px;padding:5px 8px;}
     }
-    /* v17: 예약 오픈 주기 드롭다운 — 당일 예약/알람 줄 바로 아래 별도 줄, 오른쪽 끝 정렬(위 엑셀 백업·테스트 오른쪽 선과 칼정렬) */
-    .weeks-bar{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:-1px 0 9px;flex-wrap:wrap;}
+    /* v17: 예약 오픈 주기 드롭다운 — 좁은 화면에서는 당일 예약/알람 줄 바로 아래 별도 줄 오른쪽 끝 정렬(위 엑셀 백업·테스트 오른쪽 선과 칼정렬), 넓은 화면(560px~, v18)에서는 알람 줄 왼쪽 빈자리로 이동 */
+    .weeks-bar{display:flex;align-items:center;justify-content:flex-end;flex:0 0 100%;gap:6px;margin:0;flex-wrap:wrap;}
     .weeks-select-wrap{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--green-line);background:#fff;color:var(--green);
-      border-radius:999px;padding:4px 10px 4px 11px;font-size:11.5px;font-weight:800;line-height:1.25;letter-spacing:-.01em;
+      border-radius:999px;padding:4px 9px 4px 10px;font-size:11.5px;font-weight:800;line-height:1.25;letter-spacing:-.01em;
       white-space:nowrap;box-shadow:var(--shadow);cursor:pointer;}
     .weeks-select-wrap:active{background:var(--green-soft);}
     .weeks-select-icon{font-size:12px;line-height:1;}
@@ -573,7 +573,11 @@
     .weeks-select:disabled{opacity:.6;}
     .weeks-select-caret{font-size:10px;line-height:1;color:var(--green);opacity:.75;margin-left:-1px;pointer-events:none;}
     @media (max-width:370px){
-      .weeks-select-wrap{font-size:10.5px;padding:4px 9px 4px 10px;}
+      .weeks-select-wrap{font-size:10.5px;padding:4px 8px 4px 9px;}
+    }
+    /* v18: 넓은 화면(앱 열이 최대 520px로 꽉 차는 552px 이상)에서는 오픈 주기 드롭다운을 당일 예약/알람 버튼 줄 왼쪽 빈자리로 올려 헤더 2줄 압축 */
+    @media (min-width:560px){
+      .weeks-bar{flex:0 0 auto;order:-1;}
     }
     #sameDayAlertBanner{position:fixed;left:0;right:0;top:0;z-index:100;display:none;color:#fff;
       background:linear-gradient(180deg,#C62E25 0%,#B3261E 100%);
@@ -605,7 +609,7 @@
     .alarm-hint.is-max{color:#FFE5E2;}
     #sameDayAlertBanner .badge-left{background:#fff;color:#B3261E;}
     @media (max-width:370px){
-      .alarm-toggle,.alarm-test{font-size:10.5px;padding:5px 9px;}
+      .alarm-toggle,.alarm-test{font-size:10.5px;padding:5px 8px;}
       .alarm-line1{font-size:11.5px;}
       .alarm-line2{font-size:10.5px;}
       .alarm-ack{font-size:10.5px;padding:6px 9px;}
@@ -657,25 +661,24 @@
       <button type="button" class="sameday-toggle" id="sameDayToggle" aria-pressed="false" title="지금 회원 화면의 당일 예약을 차단 중입니다. 눌러서 허용하면 회원이 오늘 날짜를 바로 예약할 수 있습니다. (관리자 대리 예약은 차단 중에도 그대로 됩니다)">🚫 당일 예약 <b id="sameDayToggleState">차단 중</b></button>
       <button type="button" class="alarm-toggle is-on" id="alarmToggle" aria-pressed="true" title="켜면 오늘 새 예약이 들어올 때 차임벨·한국어 음성·빨간 배너·PC 알림이 울립니다. 끄면 모두 꺼집니다.">🔔 당일 알람 <b id="alarmToggleState">켜짐</b></button>
       <button type="button" class="alarm-test" id="alarmTest" title="차임벨·한국어 음성·빨간 배너를 지금 한 번 시험합니다">테스트</button>
-    </div>
-
-    <div class="weeks-bar" id="weeksBar">
-      <label class="weeks-select-wrap" for="maxWeeksSelect" title="회원 화면에서 새 예약을 받을 기간(이번 주 + N주)입니다. 바꾸면 선택한 주 수 앞까지만 새 예약을 받습니다. (이미 들어온 먼 날짜 예약은 그대로 유지)">
-        <span class="weeks-select-icon" aria-hidden="true">📅</span>
-        <span>오픈</span>
-        <select id="maxWeeksSelect" class="weeks-select" aria-label="예약 오픈 기간 (주)">
-          <option value="1">1주</option>
-          <option value="2">2주</option>
-          <option value="3">3주</option>
-          <option value="4">4주</option>
-          <option value="5">5주</option>
-          <option value="6">6주</option>
-          <option value="7">7주</option>
-          <option value="8" selected>8주</option>
-          <option value="12">12주</option>
-        </select>
-        <span class="weeks-select-caret" aria-hidden="true">▾</span>
-      </label>
+      <div class="weeks-bar" id="weeksBar">
+        <label class="weeks-select-wrap" for="maxWeeksSelect" title="회원 화면에서 새 예약을 받을 기간(이번 주 + N주)입니다. 바꾸면 선택한 주 수 앞까지만 새 예약을 받습니다. (이미 들어온 먼 날짜 예약은 그대로 유지)">
+          <span class="weeks-select-icon" aria-hidden="true">📅</span>
+          <span>오픈</span>
+          <select id="maxWeeksSelect" class="weeks-select" aria-label="예약 오픈 기간 (주)">
+            <option value="1">1주</option>
+            <option value="2">2주</option>
+            <option value="3">3주</option>
+            <option value="4">4주</option>
+            <option value="5">5주</option>
+            <option value="6">6주</option>
+            <option value="7">7주</option>
+            <option value="8" selected>8주</option>
+            <option value="12">12주</option>
+          </select>
+          <span class="weeks-select-caret" aria-hidden="true">▾</span>
+        </label>
+      </div>
     </div>
 
     <section id="tabTimetable">
