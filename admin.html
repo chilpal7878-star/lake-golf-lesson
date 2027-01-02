@@ -164,6 +164,18 @@
     .slot-action{font-size:11.5px;font-weight:800;color:var(--green);border:1px solid var(--green-line);
       background:var(--green-soft);border-radius:8px;padding:4px 9px;flex:none;}
     .slot-action.ghost{color:var(--gold);border-color:var(--gold-line);background:var(--gold-soft);}
+    /* v21: 관리자 시간표 '당일취소' 배지 — [관리] 버튼 바로 왼쪽. 당일취소=빨강 · 이름(번호)=검정 */
+    .sd-badges{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:none;min-width:0;max-width:60%;}
+    .sd-badge{display:inline-flex;align-items:center;gap:3px;flex:none;min-width:0;max-width:100%;
+      padding:2px 7px;border-radius:8px;background:#FEF2F2;border:1px solid #F3C4C0;
+      font-size:10.5px;line-height:1.3;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.02em;}
+    .sd-badge-tag{color:#DC2626;font-weight:800;flex:none;}
+    .sd-badge-sep{color:#E5A29C;font-weight:800;flex:none;}
+    .sd-badge-who{color:#111827;font-weight:800;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    @media (max-width:390px){
+      .sd-badge{flex-direction:column;align-items:flex-start;gap:0;padding:2px 6px;font-size:10px;line-height:1.25;}
+      .sd-badge-sep{display:none;}
+    }
     .slot:active{background:#F6FAF7;}
     .s-booked{background:#F5F9F6;}
     .s-booked .slot-name{color:var(--green);}
@@ -1201,10 +1213,71 @@
         + '<span class="rest-line"></span></div>';
     }
 
-    function slotHTML(s) {
+    /* v21: 관리자 시간표 '당일취소' 배지 — admin_get_data.cancels 중 sameDay===true 만 매칭.
+       c.time 은 "HH:MM~HH:MM" 슬롯 범위(2타임 40분이면 ~HH:MM 40분 뒤) — 걸친 슬롯 모두에 표시. */
+    function cancelSlotTimes(c) {
+      var out = [];
+      if (!c) return out;
+      var raw = String(c.time == null ? '' : c.time).trim();
+      var parts = raw.split('~');
+      var m = String(parts[0] || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+      if (!m) return out;
+      var st = (m[1].length < 2 ? '0' : '') + m[1] + ':' + m[2];
+      var cnt = num(c.slots) > 0 ? num(c.slots) : 1;
+      var me = String(parts[1] || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+      if (me) {
+        var enT = (me[1].length < 2 ? '0' : '') + me[1] + ':' + me[2];
+        var diff = toMin(enT) - toMin(st);
+        if (diff > 0 && diff % SLOT === 0) cnt = diff / SLOT;
+      }
+      if (cnt < 1) cnt = 1;
+      for (var i = 0; i < cnt; i++) out.push(addMin(st, i * SLOT));
+      return out;
+    }
+
+    function sameDayCancelIndex(data) {
+      var idx = {};
+      var list = (data && data.cancels) || [];
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i];
+        if (!c || c.sameDay !== true) continue;   // 사전 취소(sameDay=false)는 표시하지 않음
+        var pid = c.proId || c.pro || '';
+        var date = String(c.date || '');
+        if (!pid || !date) continue;
+        var times = cancelSlotTimes(c);
+        for (var j = 0; j < times.length; j++) {
+          var k = pid + '|' + date + '|' + times[j];
+          if (!idx[k]) idx[k] = [];
+          idx[k].push(c);
+        }
+      }
+      return idx;
+    }
+
+    function cancelBadgeHTML(list) {
+      if (!list || !list.length) return '';
+      var html = '<span class="sd-badges">';
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i];
+        var nm = String(c.name == null ? '' : c.name).trim() || '회원';
+        var l4 = String(c.last4 == null ? '' : c.last4).trim();
+        var who = nm + (l4 ? '(' + l4 + ')' : '');
+        var tip = '당일취소 · ' + who + (c.time ? ' · ' + c.time : '') + (c.cancelledAt ? ' · 취소 ' + c.cancelledAt : '');
+        html += '<span class="sd-badge" title="' + esc(tip) + '">'
+          + '<span class="sd-badge-tag">당일취소</span>'
+          + '<span class="sd-badge-sep" aria-hidden="true">·</span>'
+          + '<span class="sd-badge-who">' + esc(who) + '</span>'
+          + '</span>';
+      }
+      return html + '</span>';
+    }
+
+    function slotHTML(s, meta, cancelIdx) {
       var cls = 'slot s-' + s.s;
       var timeCls = String(s.t).slice(-2) === '00' ? ' is-hour' : '';
       var name = '', sub = '', action = '', badge = '';
+      var sdList = cancelIdx ? cancelIdx[(state.pro || '') + '|' + ((meta && meta.date) || '') + '|' + s.t] : null;
+      var sdBadges = cancelBadgeHTML(sdList);
       if (s.s === 'booked') {
         name = esc(s.n || '예약');
         if (s.lh) badge = '<span class="badge-left">좌타</span>';
@@ -1230,7 +1303,7 @@
         + '<span class="slot-body"><span class="slot-name' + (badge ? ' has-lh' : '') + '">'
         + (badge ? '<span class="slot-nm">' + name + '</span>' + badge : name) + '</span>'
         + (sub ? '<span class="slot-sub">' + sub + '</span>' : '') + '</span>'
-        + action + '</button>';
+        + sdBadges + action + '</button>';
     }
 
     function buildGridHTML(day, meta) {
@@ -1250,6 +1323,7 @@
         heads = '<div class="day-note">정기휴무일(' + esc(offDaysLabel(day.offDays)) + ')입니다. 칸을 누르면 <b>[이 시간 열기]</b>로 회원에게 열어 줄 수 있습니다.</div>';
       }
       var html = heads, blockAt = -1;
+      var cancelIdx = sameDayCancelIndex(state.data);
       for (var i = 0; i < day.slots.length; i++) {
         var s = day.slots[i];
         if (s.b !== blockAt) {
@@ -1257,7 +1331,7 @@
           html += '<div class="block-head"><span>' + esc((day.blocks && day.blocks[blockAt]) || '레슨') + '</span>'
             + '<em>' + esc(blockCapacity(day, blockAt)) + '</em></div>';
         }
-        html += slotHTML(s);
+        html += slotHTML(s, meta, cancelIdx);
         var rest = restAfter(day, s.t);
         if (rest) html += restHTML(rest);
       }
@@ -5198,6 +5272,9 @@
           resetAdPass: resetAdPass,
           renderCancels: renderCancels,
           renderCancelProTabs: renderCancelProTabs,
+          cancelSlotTimes: cancelSlotTimes,
+          sameDayCancelIndex: sameDayCancelIndex,
+          cancelBadgeHTML: cancelBadgeHTML,
           enterApp: enterApp,
           lockApp: lockApp,
           submitPin: submitPin,
