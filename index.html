@@ -402,14 +402,14 @@
     .confirm-actions{display:flex;gap:8px;margin-top:18px;}
     .confirm-actions .btn-ghost{margin:0;flex:1;}
     .confirm-actions .btn-primary{flex:1.2;}
-    /* ── 당일 취소 확인 — 붉은 깜박 경고 + '동의' 체크 (v19) ── */
-    .sd-warn{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:14px 0 0;
-      background:#FEF2F2;border:1.5px solid #FCA5A5;border-radius:13px;padding:11px 12px;}
-    .sd-warn-row{flex:1 1 170px;min-width:0;display:flex;align-items:flex-start;gap:7px;
+    /* ── 당일 취소 확인 — 붉은 깜박 경고 + '동의' 체크 (v19 → v20: 2줄 칼각 가운데 정렬) ── */
+    .sd-warn{display:flex;flex-direction:column;align-items:center;text-align:center;gap:11px;margin:14px 0 0;
+      background:#FEF2F2;border:1.5px solid #FCA5A5;border-radius:13px;padding:12px 10px;}
+    .sd-warn-row{width:100%;min-width:0;display:block;text-align:center;
       animation:sdBlink 1.05s ease-in-out infinite;}
-    .sd-bang{flex:none;font-size:18px;font-weight:900;line-height:1.38;color:#B91C1C;}
-    .sd-warn-text{flex:1 1 auto;min-width:0;color:#DC2626;font-size:18px;font-weight:900;line-height:1.38;
-      letter-spacing:-.02em;word-break:keep-all;overflow-wrap:anywhere;}
+    .sd-warn-line{display:block;white-space:nowrap;color:#DC2626;font-size:18px;font-weight:900;line-height:1.38;
+      letter-spacing:-.02em;word-break:keep-all;}
+    .sd-bang{display:inline-block;margin-right:.08em;font-size:18px;font-weight:900;line-height:1.38;color:#B91C1C;}
     @keyframes sdBlink{0%,100%{opacity:1;}50%{opacity:.3;}}
     .sd-agree{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;
       padding:4px 13px 4px 9px;border:1.5px solid #FCA5A5;border-radius:11px;background:#fff;cursor:pointer;
@@ -420,15 +420,9 @@
     .sd-agree:focus-within{outline:3px solid rgba(220,38,38,.28);outline-offset:1px;}
     .confirm-actions .btn-primary:disabled{background:#B9BFBA !important;color:#F7F8F7;opacity:.8;
       box-shadow:none;cursor:not-allowed;}
-    @media (min-width:560px){
-      .sd-warn-text,.sd-bang{font-size:19px;}
-    }
-    @media (max-width:430px){
-      .sd-warn-text,.sd-bang{font-size:16px;}
-    }
     @media (max-width:380px){
-      .sd-warn{align-items:stretch;}
-      .sd-agree{margin-left:auto;}
+      .sd-warn{padding:11px 8px;gap:10px;}
+      .sd-warn-line,.sd-bang{font-size:16px;}
     }
 
     /* ── 예약 최종 확인 모달 (예약 시트 위에 겹쳐 뜨는 카드) ── */
@@ -1749,6 +1743,7 @@
         body: '<b>' + esc(b.dateLabel) + ' (' + esc(b.dow) + ') ' + esc(b.start) + ' ~ ' + esc(b.end) + '</b><br>'
           + esc(b.period) + ' · ' + esc(b.proName) + ' 프로 · ' + esc(durationText(b.duration)),
         warning: b.sameDay ? '오늘 수업을 취소하면 당일 취소로 1회 차감됩니다.' : '',
+        warningLines: b.sameDay ? ['오늘 수업을 취소하면', '당일 취소로 1회 차감됩니다.'] : null,
         agree: !!b.sameDay,
         agreeLabel: '동의',
         okLabel: '예약 취소',
@@ -1986,13 +1981,21 @@
     function confirmDialog(opts) {
       /* v19: opts.agree === true (당일 취소) 이면 붉은 깜박 경고 + '동의' 체크 전까지 [확인] 버튼 잠금 */
       var needAgree = opts.agree === true;
+      /* v20: 당일 취소 경고는 의미 단위 2줄(1줄 '! 오늘 수업을 취소하면' / 2줄 '당일 취소로 1회 차감됩니다.')로 고정, 박스 안 가운데 정렬 */
+      var warnLines = (opts.warningLines && opts.warningLines.length) ? opts.warningLines
+        : (opts.warning ? [String(opts.warning)] : []);
       $('confirmCard').innerHTML = ''
         + '<h3 style="margin:0 0 8px;font-size:17px;font-weight:800">' + esc(opts.title) + '</h3>'
         + '<div style="font-size:13.5px;color:#4A5A50;line-height:1.65">' + opts.body + '</div>'
         + (opts.warning ? (needAgree
           ? '<div class="sd-warn" id="cfWarnBox">'
-            + '<div class="sd-warn-row"><span class="sd-bang" aria-hidden="true">!</span>'
-            + '<span class="sd-warn-text" id="cfWarnText">' + esc(opts.warning) + '</span></div>'
+            + '<div class="sd-warn-row" id="cfWarnText">'
+            + warnLines.map(function (line, i) {
+                return '<span class="sd-warn-line">'
+                  + (i === 0 ? '<span class="sd-bang" aria-hidden="true">!</span> ' : '')
+                  + esc(line) + '</span>';
+              }).join('')
+            + '</div>'
             + '<label class="sd-agree" for="cfAgree"><input type="checkbox" id="cfAgree" autocomplete="off">'
             + '<span>' + esc(opts.agreeLabel || '동의') + '</span></label>'
             + '</div>'
