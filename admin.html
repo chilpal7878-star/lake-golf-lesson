@@ -601,6 +601,10 @@
     .alarm-line2{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:1px;font-size:11.5px;font-weight:700;color:rgba(255,255,255,.92);line-height:1.35;}
     .alarm-line2 .alarm-no{font-weight:600;opacity:.9;}
     .alarm-testtag{border-radius:999px;border:1px solid rgba(255,255,255,.6);padding:0 6px;font-size:10px;font-weight:800;}
+    /* v19: 당일 취소 알람 항목 — 예약 알람과 한 배너에 섞여도 구분되게 */
+    .alarm-item.is-cancel{background:rgba(255,255,255,.26);border-color:rgba(255,255,255,.62);box-shadow:inset 3px 0 0 #fff;}
+    .alarm-kind{flex:none;display:inline-flex;align-items:center;border-radius:999px;padding:1px 7px;font-size:10.5px;font-weight:900;letter-spacing:-.01em;white-space:nowrap;background:#fff;color:#B3261E;}
+    .alarm-cancelat{font-size:10.5px;font-weight:700;opacity:.88;font-variant-numeric:tabular-nums;}
     .alarm-ack{flex:none;border:0;background:#fff;color:#B3261E;border-radius:999px;padding:7px 11px;font-size:11.5px;font-weight:900;white-space:nowrap;}
     .alarm-ack:active{background:#FFE1DE;}
     .alarm-hint{margin:0 0 6px;font-size:11px;font-weight:700;line-height:1.4;letter-spacing:-.01em;
@@ -892,7 +896,7 @@
   <div id="sameDayAlertBanner" role="alert" aria-live="assertive" hidden>
     <div class="alarm-inner">
       <div class="alarm-head">
-        <span class="alarm-title">🔔 당일 예약 도착!<em id="alarmCount"></em></span>
+        <span class="alarm-title"><span id="alarmTitleText">🔔 당일 예약 도착!</span><em id="alarmCount"></em></span>
         <button type="button" class="alarm-ackall" id="alarmAckAll" hidden>모두 확인</button>
       </div>
       <div class="alarm-hint" id="alarmRepeatHint">⏰ 확인 전 1분마다 재알림 (최대 10회)</div>
@@ -1556,7 +1560,10 @@
     var alarmSeeded = false;             // 기준선을 잡았는지
     var alarmKnownDate = '';             // 기준선을 잡은 '오늘' 날짜 (자정이 지나면 새 날 기준선으로 조용히 재설정)
     var knownTodayBookings = new Set();  // 오늘 예약 묶음 key
+    /* v19: 오늘(한국 시간) 수업의 당일 취소 알람 — 기준선(knownTodayCancels) 이후 새로 생긴 건만 알립니다. */
+    var knownTodayCancels = new Set();   // 오늘 당일 취소 key (cancellations.id 기준)
     var alarmSuppress = {};              // 관리자 본인 동작 key(pro|date|start|name) → 만료 시각(ms)
+    var cancelAlarmSuppress = {};        // 관리자 본인이 누른 관리자 취소 key(pro|date|name) → 만료 시각(ms)
     var alarmAlerts = [];                // 화면 배너에 쌓인 알림
     var alarmSeq = 0;
     var alarmFetchBusy = false;
@@ -1577,7 +1584,7 @@
     var alarmWsDown = false;
     var alarmWsReconnectTimer = null;
     var alarmWsReconnectCount = 0;
-    var ALARM_TOGGLE_TITLE = '켜면 오늘 새 예약이 들어올 때 차임벨·한국어 음성·빨간 배너·PC 알림이 울립니다. 끄면 모두 꺼집니다.';
+    var ALARM_TOGGLE_TITLE = '켜면 오늘 새 예약·당일 취소가 들어올 때 차임벨·한국어 음성·빨간 배너·PC 알림이 울립니다. 끄면 모두 꺼집니다.';
 
     function todayInDays(data) {
       if (!data || !data.days) return -1;
@@ -1619,7 +1626,71 @@
       return out;
     }
 
+    /* v19: 오늘(한국 시간) 수업의 당일 취소(same_day) 목록 — '오늘' 날짜 수업이 오늘 취소된 건만. */
+    function buildTodayCancels(data) {
+      var out = [];
+      if (!data || !data.cancels || !data.today) return out;
+      var today = data.today;
+      var list = data.cancels;
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i];
+        if (!c || c.sameDay !== true) continue;        // 사전 취소(전날까지)는 제외
+        if (c.date !== today) continue;                 // 한국 시간 오늘 날짜 수업의 취소만
+        var proId = c.proId || c.pro || '';
+        var proName = c.proName || proId;
+        var timeText = String(c.time || '');
+        var parts = timeText.split('~');
+        var start = (parts[0] || '').trim();
+        var end = (parts[1] || '').trim();
+        var slots = num(c.slots) || 1;
+        var key = (c.id !== null && c.id !== undefined && c.id !== '') ? ('cid:' + c.id)
+          : [proId, c.date, timeText, c.name || '', c.last4 || '', c.cancelledAt || ''].join('|');
+        out.push({
+          kind: 'cancel', key: key, cancelId: c.id,
+          pro: proId, proName: proName, period: alarmProBadge(data, proId),
+          date: c.date, dateLabel: c.dateLabel || alarmMonthDay(c.date), dow: c.dow || alarmDowOf(c.date),
+          start: start, end: end, timeText: timeText, count: slots,
+          name: c.name || '', last4: c.last4 || '', lh: !!c.is_left_handed,
+          cancelledAt: alarmHmOf(c.cancelledAt), test: false
+        });
+      }
+      return out;
+    }
+
+    function alarmProBadge(data, proId) {
+      var pros = (data && data.pros) || [];
+      for (var i = 0; i < pros.length; i++) if (pros[i].id === proId) return pros[i].badge || pros[i].period || '';
+      return '';
+    }
+    /* 'YYYY-MM-DD' → '1/2' */
+    function alarmMonthDay(iso) {
+      var p = String(iso || '').split('-');
+      if (p.length < 3) return '';
+      return Number(p[1]) + '/' + Number(p[2]);
+    }
+    /* 'YYYY-MM-DD' → '토' */
+    function alarmDowOf(iso) {
+      var p = String(iso || '').split('-');
+      if (p.length < 3) return '';
+      var d = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2])));
+      return isNaN(d.getTime()) ? '' : '일월화수목금토'.charAt(d.getUTCDay());
+    }
+    /* '2027-01-02 15:04' → '15:04' */
+    function alarmHmOf(s) {
+      var m = String(s || '').match(/(\d{1,2}:\d{2})\s*$/);
+      return m ? m[1] : '';
+    }
+
     function alarmSuppressKey(pro, date, start, name) { return pro + '|' + date + '|' + start + '|' + name; }
+
+    function cancelSuppressKey(pro, date, name) { return pro + '|' + date + '|' + name; }
+
+    /* 관리자 화면에서 직접 취소한 건은 본인 동작이므로 취소 알람에서 뺍니다 (오늘 수업만). */
+    function suppressCancelAlarmFor(pro, date, name) {
+      if (!state.data || !state.data.today || date !== state.data.today) return;
+      if (!pro || !name) return;
+      cancelAlarmSuppress[cancelSuppressKey(pro, date, name)] = Date.now() + 90000;
+    }
 
     /* 관리자 본인이 지금 누른 예약·시간 변경은 알람에서 뺍니다 (오늘 예약만). */
     function suppressAlarmFor(pro, date, start, name) {
@@ -1641,32 +1712,40 @@
       }, function () { alarmFetchBusy = false; });
     }
 
-    /* 어떤 admin_get_data 결과든 오늘 예약을 확인합니다. (afterLoad·applyFresh 끝에서 호출) */
+    /* 어떤 admin_get_data 결과든 오늘 예약·오늘 당일 취소를 확인합니다. (afterLoad·applyFresh 끝에서 호출) */
     function alarmCheckData(data) {
       if (!data || !data.ok) return;
       if (todayInDays(data) >= 0) {
-        alarmProcessSnapshot(buildTodayBundles(data), data.today);
+        alarmProcessSnapshot(buildTodayBundles(data), buildTodayCancels(data), data.today);
       } else if (!alarmSeeded) {
         fetchTodayForAlarm();               // 최초 기준선은 오늘 주로 꼭 잡는다
       } else if (alarmEnabled) {
-        fetchTodayForAlarm();               // 다른 주를 보는 중에도 오늘 예약은 감시
+        fetchTodayForAlarm();               // 다른 주를 보는 중에도 오늘 예약·당일 취소는 감시
       }
     }
 
-    function alarmProcessSnapshot(bundles, today) {
+    function alarmProcessSnapshot(bundles, cancels, today) {
       var now = Date.now();
       lastAlarmSyncAt = now;
       renderAlarmLiveStatus();
       for (var k in alarmSuppress) {
         if (Object.prototype.hasOwnProperty.call(alarmSuppress, k) && alarmSuppress[k] < now) delete alarmSuppress[k];
       }
+      for (var k2 in cancelAlarmSuppress) {
+        if (Object.prototype.hasOwnProperty.call(cancelAlarmSuppress, k2) && cancelAlarmSuppress[k2] < now) delete cancelAlarmSuppress[k2];
+      }
+      cancels = cancels || [];
       var present = {};
       for (var i = 0; i < bundles.length; i++) present[bundles[i].key] = bundles[i];
+      var presentCancels = {};
+      for (var ci = 0; ci < cancels.length; ci++) presentCancels[cancels[ci].key] = cancels[ci];
 
       if (!alarmSeeded || (alarmKnownDate && alarmKnownDate !== today)) {
-        /* 최초 기준선 · 자정이 지나 날짜가 바뀐 경우: 지금 오늘 예약은 조용히 기준선으로만 */
+        /* 최초 기준선 · 자정이 지나 날짜가 바뀐 경우: 지금 오늘 예약·당일 취소는 조용히 기준선으로만 */
         knownTodayBookings.clear();
         for (var j = 0; j < bundles.length; j++) knownTodayBookings.add(bundles[j].key);
+        knownTodayCancels.clear();
+        for (var cj = 0; cj < cancels.length; cj++) knownTodayCancels.add(cancels[cj].key);
         alarmSeeded = true;
         alarmKnownDate = today;
         return;
@@ -1674,6 +1753,8 @@
       alarmKnownDate = today;
       /* 취소 등으로 사라진 묶음은 기준선에서 빼서, 같은 자리·같은 이름으로 다시 예약되면 다시 울리게 */
       knownTodayBookings.forEach(function (key) { if (!present[key]) knownTodayBookings.delete(key); });
+      /* 취소기록이 지워져 사라진 건도 기준선에서 뺍니다 */
+      knownTodayCancels.forEach(function (key) { if (!presentCancels[key]) knownTodayCancels.delete(key); });
 
       var fresh = [];
       for (var n = 0; n < bundles.length; n++) {
@@ -1684,8 +1765,19 @@
         if (alarmSuppress[sk] && alarmSuppress[sk] >= now) { delete alarmSuppress[sk]; continue; }  // 관리자 본인 동작 → 알람 없음
         fresh.push(b);
       }
-      if (!fresh.length || !alarmEnabled) return;
-      for (var f = 0; f < fresh.length; f++) alarmFire(fresh[f], f === 0);
+      var freshCancels = [];
+      for (var cn = 0; cn < cancels.length; cn++) {
+        var c = cancels[cn];
+        if (knownTodayCancels.has(c.key)) continue;
+        knownTodayCancels.add(c.key);
+        var csk = cancelSuppressKey(c.pro, c.date, c.name);
+        if (cancelAlarmSuppress[csk] && cancelAlarmSuppress[csk] >= now) { delete cancelAlarmSuppress[csk]; continue; }  // 방금 관리자가 직접 취소 → 알람 없음
+        freshCancels.push(c);
+      }
+      if ((!fresh.length && !freshCancels.length) || !alarmEnabled) return;
+      var first = true;
+      for (var f = 0; f < fresh.length; f++) { alarmFire(fresh[f], first); first = false; }
+      for (var g = 0; g < freshCancels.length; g++) { alarmFireCancel(freshCancels[g], first); first = false; }
     }
 
     function alarmFire(b, withChime) {
@@ -1695,24 +1787,51 @@
       notifyDesktop(b);
     }
 
+    /* v19: 당일 취소 알람 — 같은 차임벨·음성·배너·PC 알림 엔진을 그대로 씁니다. */
+    function alarmFireCancel(c, withChime) {
+      if (withChime) playChime();
+      speakText(cancelVoiceText(c));
+      showAlarmBanner(c);
+      notifyDesktop(c);
+    }
+
     function alarmClockText(t) {
       var p = String(t || '').split(':');
       var h = Number(p[0]) || 0, m = Number(p[1]) || 0;
       return m ? (h + '시 ' + m + '분') : (h + '시');
     }
 
+    /* 프로 이름에 이미 '프로'가 붙어 있으면 중복으로 붙이지 않습니다. */
+    function alarmProLabel(name) {
+      var n = String(name || '').trim();
+      if (!n) return '담당 프로';
+      return /프로$/.test(n) ? n : (n + ' 프로');
+    }
+
     /* 음성 문구(확정): 프로명 + 시작 시간만 간결하게 — "최서인 프로님, 오늘 16시에 당일 예약이 들어왔습니다." */
     function alarmVoiceText(b) {
-      return (b.proName || '') + ' 프로님, 오늘 ' + alarmClockText(b.start) + '에 당일 예약이 들어왔습니다.';
+      return alarmProLabel(b.proName) + '님, 오늘 ' + alarmClockText(b.start) + '에 당일 예약이 들어왔습니다.';
+    }
+
+    /* v19: 당일 취소 음성 문구(확정) — "최서인 프로님, 당일 취소 접수되었습니다." */
+    function cancelVoiceText(c) {
+      return alarmProLabel(c.proName) + '님, 당일 취소 접수되었습니다.';
     }
 
     function showAlarmBanner(b) {
       alarmSeq += 1;
-      alarmAlerts.push({
+      var item = {
         id: 'a' + alarmSeq + '_' + Date.now(), test: !!b.test, key: b.key || ('test-' + alarmSeq),
+        kind: b.kind === 'cancel' ? 'cancel' : 'book',
         proName: b.proName || '', start: b.start || '', end: b.end || '', count: b.count || 1,
         name: b.name || '', last4: b.last4 || '', lh: !!b.lh
-      });
+      };
+      if (item.kind === 'cancel') {
+        item.date = b.date || ''; item.dateLabel = b.dateLabel || ''; item.dow = b.dow || '';
+        item.timeText = b.timeText || ((b.start || '') + (b.end ? ' ~ ' + b.end : ''));
+        item.cancelledAt = b.cancelledAt || '';
+      }
+      alarmAlerts.push(item);
       alarmRepeatCount = 0;               // 새 알림(또는 테스트)이 뜨면 재알림 횟수를 처음부터 다시
       renderAlarmBanner();
       scheduleAlarmRepeat();
@@ -1720,6 +1839,22 @@
 
     function alarmTimeLabel(a) {
       return (num(a.count) >= 2 && a.end) ? (a.start + ' ~ ' + a.end) : a.start;
+    }
+
+    /* v19: 당일 취소 항목의 날짜·시간 문구 — '1/2 (토) 16:40~17:00' */
+    function alarmCancelWhenLabel(a) {
+      var d = (a.dateLabel || '') + (a.dow ? ' (' + a.dow + ')' : '');
+      var t = a.timeText || ((a.start || '') + (a.end ? ' ~ ' + a.end : ''));
+      return (d ? d + ' ' : '') + t;
+    }
+
+    /* 배너 제목: 예약만 / 취소만 / 둘 다 섞였을 때 */
+    function alarmBannerTitle() {
+      var nb = 0, nc = 0;
+      for (var i = 0; i < alarmAlerts.length; i++) { if (alarmAlerts[i].kind === 'cancel') nc += 1; else nb += 1; }
+      if (nb && nc) return '🔔 당일 예약·취소 알림!';
+      if (nc) return '🔔 당일 취소 접수!';
+      return '🔔 당일 예약 도착!';
     }
 
     function renderAlarmBanner() {
@@ -1732,13 +1867,35 @@
         if (list) list.innerHTML = '';
         if ($('alarmCount')) $('alarmCount').textContent = '';
         if ($('alarmAckAll')) $('alarmAckAll').hidden = true;
+        if ($('alarmTitleText')) $('alarmTitleText').textContent = '🔔 당일 예약 도착!';
         renderAlarmHint();
         return;
       }
       var html = '';
       for (var i = 0; i < alarmAlerts.length; i++) {
         var a = alarmAlerts[i];
-        html += '<div class="alarm-item" data-alarm-id="' + esc(a.id) + '">'
+        if (a.kind === 'cancel') {
+          /* v19: 당일 취소 알람 항목 — 프로·날짜·시간·회원명·회원번호·접수 시각·확인 버튼 */
+          html += '<div class="alarm-item is-cancel" data-alarm-id="' + esc(a.id) + '" data-alarm-kind="cancel">'
+            + '<div class="alarm-item-main">'
+            + '<div class="alarm-line1">'
+            + '<span class="alarm-kind">당일 취소</span>'
+            + '<span class="alarm-pro">' + esc(alarmProLabel(a.proName)) + '</span>'
+            + '<span class="alarm-time">' + esc(alarmCancelWhenLabel(a)) + '</span>'
+            + '<span class="alarm-dur">' + (num(a.count) >= 2 ? '40분' : '20분') + '</span>'
+            + (a.test ? '<span class="alarm-testtag">테스트</span>' : '')
+            + '</div>'
+            + '<div class="alarm-line2">'
+            + '<span class="alarm-nm">' + esc(a.name || '회원') + '</span>'
+            + '<span class="alarm-no">회원번호 ' + esc(a.last4 || '----') + '</span>'
+            + (a.lh ? '<span class="badge-left">좌타</span>' : '')
+            + (a.cancelledAt ? '<span class="alarm-cancelat">접수 ' + esc(a.cancelledAt) + '</span>' : '')
+            + '</div></div>'
+            + '<button type="button" class="alarm-ack" data-alarm-ack="' + esc(a.id) + '" aria-label="' + esc((a.name || '') + ' 알림 확인') + '">확인</button>'
+            + '</div>';
+          continue;
+        }
+        html += '<div class="alarm-item" data-alarm-id="' + esc(a.id) + '" data-alarm-kind="book">'
           + '<div class="alarm-item-main">'
           + '<div class="alarm-line1">'
           + '<span class="alarm-pro">' + esc(a.proName) + ' 프로</span>'
@@ -1757,6 +1914,7 @@
       if (list) list.innerHTML = html;
       banner.hidden = false;
       banner.className = 'is-on';
+      if ($('alarmTitleText')) $('alarmTitleText').textContent = alarmBannerTitle();
       if ($('alarmCount')) $('alarmCount').textContent = alarmAlerts.length > 1 ? ('(' + alarmAlerts.length + '건)') : '';
       if ($('alarmAckAll')) $('alarmAckAll').hidden = alarmAlerts.length < 2;
       renderAlarmHint();
@@ -1798,10 +1956,17 @@
       alarmRepeatTimer = setTimeout(alarmRepeatTick, ALARM_REPEAT_MS);
     }
 
-    /* 1건이면 그 예약 문구 그대로, 2건 이상이면 건수만 간결하게. */
+    /* 1건이면 그 알림 문구 그대로(예약/취소), 2건 이상이면 건수만 간결하게. */
     function alarmRepeatVoiceText() {
-      if (alarmAlerts.length === 1) return alarmVoiceText(alarmAlerts[0]);
-      return '미확인 당일 예약 ' + alarmAlerts.length + '건이 있습니다. 화면을 확인해 주세요.';
+      if (alarmAlerts.length === 1) {
+        var one = alarmAlerts[0];
+        return one.kind === 'cancel' ? cancelVoiceText(one) : alarmVoiceText(one);
+      }
+      var nb = 0, nc = 0;
+      for (var i = 0; i < alarmAlerts.length; i++) { if (alarmAlerts[i].kind === 'cancel') nc += 1; else nb += 1; }
+      if (nb && nc) return '미확인 당일 예약 ' + nb + '건, 당일 취소 ' + nc + '건이 있습니다. 화면을 확인해 주세요.';
+      if (nc) return '미확인 당일 취소 ' + nc + '건이 있습니다. 화면을 확인해 주세요.';
+      return '미확인 당일 예약 ' + nb + '건이 있습니다. 화면을 확인해 주세요.';
     }
 
     function alarmRepeatTick() {
@@ -1895,11 +2060,21 @@
       try {
         if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
         var dur = num(b.count) >= 2 ? '40분' : '20분';
-        var n = new Notification('🔔 당일 예약 도착!', {
-          body: (b.proName || '') + ' 프로 · ' + alarmTimeLabel(b) + ' · ' + (b.name || '') + (b.lh ? ' [좌타]' : '') + ' · ' + dur,
-          tag: 'sameday-' + (b.key || b.id || Date.now()),
-          renotify: true
-        });
+        var n;
+        if (b.kind === 'cancel') {
+          /* v19: 당일 취소 PC 알림 */
+          n = new Notification('🔔 당일 취소 접수!', {
+            body: alarmProLabel(b.proName) + ' · ' + alarmCancelWhenLabel(b) + ' · ' + (b.name || '') + (b.lh ? ' [좌타]' : '') + ' · ' + dur,
+            tag: 'sameday-cancel-' + (b.key || b.id || Date.now()),
+            renotify: true
+          });
+        } else {
+          n = new Notification('🔔 당일 예약 도착!', {
+            body: (b.proName || '') + ' 프로 · ' + alarmTimeLabel(b) + ' · ' + (b.name || '') + (b.lh ? ' [좌타]' : '') + ' · ' + dur,
+            tag: 'sameday-' + (b.key || b.id || Date.now()),
+            renotify: true
+          });
+        }
         n.onclick = function () { try { window.focus(); n.close(); } catch (e) {} };
       } catch (e) {}
     }
@@ -2045,24 +2220,36 @@
       setAlarmEnabled(!alarmEnabled);
     }
 
-    /* 테스트: 차임벨 + 한국어 음성 + 빨간 배너 + PC 알림을 지금 한 번 시험 (기준선·알람 목록과 무관) */
+    /* 테스트: 차임벨 + 한국어 음성 + 빨간 배너 + PC 알림을 지금 한 번 시험 (기준선·알람 목록과 무관)
+     * v19: 당일 예약 + 당일 취소 두 가지를 함께 시험합니다. */
     function testAlarmNow() {
       unlockAudio();
       askNotificationPermission();
       var p = (state.data && state.data.pros && state.data.pros[0]) || { name: '최서인', badge: '오전' };
+      var todayIso = (state.data && state.data.today) || '';
       var sample = {
-        test: true, key: 'test-' + Date.now() + '-' + (++alarmSeq),
+        test: true, kind: 'book', key: 'test-' + Date.now() + '-' + (++alarmSeq),
         proName: p.name || '최서인', start: '16:20', end: '17:00', count: 2,
         name: '테스트 회원', last4: '0000', lh: false
       };
+      var sampleCancel = {
+        test: true, kind: 'cancel', key: 'test-cancel-' + Date.now() + '-' + (++alarmSeq),
+        proName: p.name || '최서인', date: todayIso, dateLabel: alarmMonthDay(todayIso), dow: alarmDowOf(todayIso),
+        start: '16:40', end: '17:00', timeText: '16:40 ~ 17:00', count: 1,
+        name: '테스트 회원', last4: '0000', lh: false,
+        cancelledAt: alarmHms(Date.now()).slice(0, 5)
+      };
       playChime();
-      speakText('당일 예약 알람 테스트입니다. ' + alarmVoiceText(sample));
+      speakText('당일 예약·취소 알람 테스트입니다. ' + alarmVoiceText(sample) + ' ' + cancelVoiceText(sampleCancel));
       showAlarmBanner(sample);
+      showAlarmBanner(sampleCancel);
       notifyDesktop(sample);
+      notifyDesktop(sampleCancel);
     }
 
     function resetAlarmState() {
       alarmSeeded = false; alarmKnownDate = ''; knownTodayBookings.clear(); alarmSuppress = {};
+      knownTodayCancels.clear(); cancelAlarmSuppress = {};
       alarmAlerts = []; alarmRepeatCount = 0; clearAlarmRepeatTimer();
       renderAlarmBanner(); alarmFetchBusy = false; alarmHiddenRev = null;
       lastAlarmSyncAt = 0; alarmWsDown = false; alarmWsReconnectCount = 0;
@@ -4126,8 +4313,11 @@
     function cancelNow(time) {
       var meta = currentMeta();
       var payload = { pro: state.pro, date: meta.date, time: time };
+      var cancelSlot = slotAt(time);
+      var cancelName = (cancelSlot && cancelSlot.s && cancelSlot.s.n) ? cancelSlot.s.n : '';
       callServer('adminCancelLesson', [state.pin, payload], function (res) {
         if (!res || !res.ok) { toast((res && res.message) || '취소에 실패했습니다.'); return; }
+        suppressCancelAlarmFor(payload.pro, payload.date, cancelName);   // 방금 본인이 취소한 오늘 예약은 취소 알람 제외
         toast(res.message || '예약을 취소했습니다.');
         closeSheets();
         loadData(state.data ? state.data.week.start : '');
@@ -5065,10 +5255,12 @@
           onMaxWeeksChange: onMaxWeeksChange,
           maxWeeksState: function () { return { maxWeeks: state.maxWeeks, saving: maxWeeksSaving, options: (typeof LessonCore !== 'undefined' && LessonCore.OPEN_WEEK_OPTIONS) || [1,2,3,4,5,6,7,8,12] }; },
           alarmCheckData: alarmCheckData,
+          buildTodayCancels: buildTodayCancels,
+          cancelVoiceText: cancelVoiceText,
           alarmTestNow: testAlarmNow,
           alarmState: function () {
             return { enabled: alarmEnabled, seeded: alarmSeeded, knownDate: alarmKnownDate,
-                     knownCount: knownTodayBookings.size, alerts: alarmAlerts.length,
+                     knownCount: knownTodayBookings.size, knownCancelCount: knownTodayCancels.size, alerts: alarmAlerts.length,
                      repeatCount: alarmRepeatCount, repeatMax: ALARM_REPEAT_MAX, repeatMs: ALARM_REPEAT_MS,
                      repeatRunning: alarmRepeatTimer !== null,
                      lastSyncAt: lastAlarmSyncAt, liveStatus: alarmLiveStatus,

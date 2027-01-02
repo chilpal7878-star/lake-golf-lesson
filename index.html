@@ -402,6 +402,34 @@
     .confirm-actions{display:flex;gap:8px;margin-top:18px;}
     .confirm-actions .btn-ghost{margin:0;flex:1;}
     .confirm-actions .btn-primary{flex:1.2;}
+    /* ── 당일 취소 확인 — 붉은 깜박 경고 + '동의' 체크 (v19) ── */
+    .sd-warn{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:14px 0 0;
+      background:#FEF2F2;border:1.5px solid #FCA5A5;border-radius:13px;padding:11px 12px;}
+    .sd-warn-row{flex:1 1 170px;min-width:0;display:flex;align-items:flex-start;gap:7px;
+      animation:sdBlink 1.05s ease-in-out infinite;}
+    .sd-bang{flex:none;font-size:18px;font-weight:900;line-height:1.38;color:#B91C1C;}
+    .sd-warn-text{flex:1 1 auto;min-width:0;color:#DC2626;font-size:18px;font-weight:900;line-height:1.38;
+      letter-spacing:-.02em;word-break:keep-all;overflow-wrap:anywhere;}
+    @keyframes sdBlink{0%,100%{opacity:1;}50%{opacity:.3;}}
+    .sd-agree{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;
+      padding:4px 13px 4px 9px;border:1.5px solid #FCA5A5;border-radius:11px;background:#fff;cursor:pointer;
+      color:#B91C1C;font-size:15px;font-weight:900;letter-spacing:-.01em;line-height:1;white-space:nowrap;
+      user-select:none;-webkit-user-select:none;transition:background .12s,border-color .12s,color .12s;}
+    .sd-agree input{width:20px;height:20px;margin:0;flex:none;accent-color:#DC2626;cursor:pointer;}
+    .sd-agree.is-on{background:#FEE2E2;border-color:#DC2626;}
+    .sd-agree:focus-within{outline:3px solid rgba(220,38,38,.28);outline-offset:1px;}
+    .confirm-actions .btn-primary:disabled{background:#B9BFBA !important;color:#F7F8F7;opacity:.8;
+      box-shadow:none;cursor:not-allowed;}
+    @media (min-width:560px){
+      .sd-warn-text,.sd-bang{font-size:19px;}
+    }
+    @media (max-width:430px){
+      .sd-warn-text,.sd-bang{font-size:16px;}
+    }
+    @media (max-width:380px){
+      .sd-warn{align-items:stretch;}
+      .sd-agree{margin-left:auto;}
+    }
 
     /* ── 예약 최종 확인 모달 (예약 시트 위에 겹쳐 뜨는 카드) ── */
     .final-confirm{position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;
@@ -1721,6 +1749,8 @@
         body: '<b>' + esc(b.dateLabel) + ' (' + esc(b.dow) + ') ' + esc(b.start) + ' ~ ' + esc(b.end) + '</b><br>'
           + esc(b.period) + ' · ' + esc(b.proName) + ' 프로 · ' + esc(durationText(b.duration)),
         warning: b.sameDay ? '오늘 수업을 취소하면 당일 취소로 1회 차감됩니다.' : '',
+        agree: !!b.sameDay,
+        agreeLabel: '동의',
         okLabel: '예약 취소',
         noLabel: '그만두기',
         danger: true,
@@ -1941,21 +1971,60 @@
       }
     }
 
-    function closeConfirm() { $('confirmBox').classList.remove('is-on'); }
+    function closeConfirm() {
+      $('confirmBox').classList.remove('is-on');
+      /* v19: 당일 취소 '동의' 체크·버튼 잠금은 닫을 때마다 초기화 (다시 열면 항상 미체크·잠금) */
+      var ag = $('cfAgree'), yes = $('cfYes');
+      if (ag) ag.checked = false;
+      if (ag && yes) {
+        yes.disabled = true;
+        yes.setAttribute('aria-disabled', 'true');
+        if (ag.parentNode && ag.parentNode.classList) ag.parentNode.classList.remove('is-on');
+      }
+    }
 
     function confirmDialog(opts) {
+      /* v19: opts.agree === true (당일 취소) 이면 붉은 깜박 경고 + '동의' 체크 전까지 [확인] 버튼 잠금 */
+      var needAgree = opts.agree === true;
       $('confirmCard').innerHTML = ''
         + '<h3 style="margin:0 0 8px;font-size:17px;font-weight:800">' + esc(opts.title) + '</h3>'
         + '<div style="font-size:13.5px;color:#4A5A50;line-height:1.65">' + opts.body + '</div>'
-        + (opts.warning ? '<p class="warn" style="margin:14px 0 0"><span>!</span><span>' + esc(opts.warning) + '</span></p>' : '')
+        + (opts.warning ? (needAgree
+          ? '<div class="sd-warn" id="cfWarnBox">'
+            + '<div class="sd-warn-row"><span class="sd-bang" aria-hidden="true">!</span>'
+            + '<span class="sd-warn-text" id="cfWarnText">' + esc(opts.warning) + '</span></div>'
+            + '<label class="sd-agree" for="cfAgree"><input type="checkbox" id="cfAgree" autocomplete="off">'
+            + '<span>' + esc(opts.agreeLabel || '동의') + '</span></label>'
+            + '</div>'
+          : '<p class="warn" style="margin:14px 0 0"><span>!</span><span>' + esc(opts.warning) + '</span></p>') : '')
         + '<div class="confirm-actions">'
         + '<button type="button" class="btn-ghost" id="cfNo">' + esc(opts.noLabel || '닫기') + '</button>'
-        + '<button type="button" class="btn-primary" id="cfYes"' + (opts.danger ? ' style="background:#B3261E"' : '') + '>'
+        + '<button type="button" class="btn-primary" id="cfYes"' + (opts.danger ? ' style="background:#B3261E"' : '')
+        + (needAgree ? ' disabled aria-disabled="true"' : '') + '>'
         + esc(opts.okLabel || '확인') + '</button>'
         + '</div>';
       $('confirmBox').classList.add('is-on');
       $('cfNo').addEventListener('click', closeConfirm);
-      $('cfYes').addEventListener('click', function () {
+      var agEl = $('cfAgree'), yesEl = $('cfYes');
+      function syncAgree() {
+        if (!needAgree || !yesEl) return;
+        var ok = !!(agEl && agEl.checked);
+        yesEl.disabled = !ok;
+        yesEl.setAttribute('aria-disabled', ok ? 'false' : 'true');
+        if (agEl && agEl.parentNode && agEl.parentNode.classList) agEl.parentNode.classList.toggle('is-on', ok);
+      }
+      if (needAgree && agEl) {
+        agEl.checked = false;   /* 열 때마다 반드시 미체크 */
+        agEl.addEventListener('change', syncAgree);
+        syncAgree();
+      }
+      yesEl.addEventListener('click', function (e) {
+        /* JS 방어: 당일 취소는 '동의' 체크 없이 절대 실행하지 않음 (disabled 우회·엔터 등) */
+        if (needAgree && !(agEl && agEl.checked)) {
+          if (e) e.preventDefault();
+          syncAgree();
+          return;
+        }
         closeConfirm();
         opts.onOk();
       });
@@ -2012,6 +2081,8 @@
       $('btnGdr').addEventListener('click', openGdrSheet);
       $('btnMy').addEventListener('click', openMySheet);
       $('backdrop').addEventListener('click', closeSheets);
+      /* v19: 확인 팝업 바깥(어두운 배경) 클릭 = 닫기(그만두기) — 동의 체크·버튼 잠금도 초기화 */
+      $('confirmBox').addEventListener('click', function (e) { if (e.target === $('confirmBox')) closeConfirm(); });
       /* v16: 당일 예약 안내 팝업 — 확인 버튼(또는 바깥 어두운 배경)으로 닫기 */
       if ($('sdpOk')) $('sdpOk').addEventListener('click', closeSameDayPopup);
       if ($('sameDayPop')) $('sameDayPop').addEventListener('click', function (e) { if (e.target === $('sameDayPop')) closeSameDayPopup(); });
